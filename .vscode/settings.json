@@ -1,0 +1,16 @@
+{
+  "python.defaultInterpreterPath": "/usr/bin/python3",
+  "python.analysis.extraPaths": [
+    "/opt/ros/humble/lib/python3.10/site-packages",
+    "${workspaceFolder}/src/mecanum_robot"
+  ],
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["src/mecanum_robot/test"],
+  "files.associations": {"*.rviz": "yaml", "*.urdf": "xml"},
+  "terminal.integrated.env.linux": {
+    "ROS_DISTRO": "humble",
+    "ROS_DOMAIN_ID": "17"
+  },
+  "remote.SSH.remotePlatform": {"quan@192.168.137.67": "linux"}
+}
+

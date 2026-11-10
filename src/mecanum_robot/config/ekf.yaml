@@ -1,0 +1,72 @@
+ekf_filter_node:
+  ros__parameters:
+    # The laptop missed 30 Hz deadlines under RViz/Nav2 load (35-70 ms
+    # update times); 20 Hz gives TF a steadier cadence for the 7 Hz LiDAR target.
+    frequency: 20.0
+    sensor_timeout: 0.25
+    # Publish a state prediction at the current laptop time instead of leaving
+    # odom->base_footprint at the last sensor timestamp. This removes the
+    # recurring 50–190 ms future-TF lookup failures seen by Nav2 while keeping
+    # the wheel/gyro measurement history intact.
+    predict_to_current_time: true
+    # This is a planar wheeled robot. Suppress noisy Z/roll/pitch states so
+    # small ICM-20948 mounting/vibration errors cannot make the RViz model tilt.
+    two_d_mode: true
+    publish_tf: true
+    publish_acceleration: false
+    print_diagnostics: true
+
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+
+    # Initial odom heading is +Y (90 deg from ROS +X). Neither the 6-DOF IMU
+    # nor wheel odometry provides an absolute compass heading; the EKF estimates
+    # relative yaw changes from their independent angular-rate measurements.
+    initial_state: [0.0, 0.0, 0.0,
+                    0.0, 0.0, 1.57079632679,
+                    0.0, 0.0, 0.0,
+                    0.0, 0.0, 0.0,
+                    0.0, 0.0, 0.0]
+
+    # State order: x,y,z, roll,pitch,yaw, vx,vy,vz, vroll,vpitch,vyaw, ax,ay,az.
+    # Fuse encoder-derived body vx/vy and yaw rate. Wheel pose/yaw remain
+    # excluded so the EKF does not fuse an integrated value and its derivative
+    # from the same encoder source. The yaw rate includes the measured
+    # YAW_KINEMATIC_SCALE calibration in mecanum_robot/kinematics.py.
+    odom0: /odom_raw
+    odom0_config: [false, false, false,
+                   false, false, false,
+                   true,  true,  false,
+                   false, false, true,
+                   false, false, false]
+    odom0_queue_size: 10
+    odom0_nodelay: true
+    odom0_differential: false
+    odom0_relative: false
+
+    # The controller republishes this as /imu/ekf and holds the gyro Z rate at
+    # zero whenever ESP32 encoder telemetry is stale. The 6-DOF ICM-20948 has no
+    # absolute heading reference, so gyro bias otherwise drifts while stopped.
+    #
+    # Raw linear acceleration is intentionally NOT fused either. The ICM-20948
+    # driver calibrates gyro bias but not accelerometer bias, so integrating an
+    # unknown accel offset into x/y would drift the pose.  Acceleration is used
+    # by robot_controller's motion validator instead (motion_validator.py),
+    # which gates the encoder twist whenever the chassis is provably still.
+    imu0: /imu/ekf
+    # The current ICM-20948 pipeline does not use its magnetometer, so Madgwick
+    # yaw cannot provide an absolute heading. Fuse its bias-calibrated gyro Z rate with encoder yaw
+    # rate above: gyro responds smoothly at short time scales, while wheel
+    # kinematics limits long-term gyro-bias drift. SLAM still owns map->odom.
+    imu0_config: [false, false, false,
+                  false, false, false,
+                  false, false, false,
+                  false, false, true,
+                  false, false, false]
+    imu0_queue_size: 20
+    imu0_nodelay: true
+    imu0_differential: false
+    imu0_relative: false
+    imu0_remove_gravitational_acceleration: false

@@ -1,0 +1,131 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Saved Nav2 Route
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /nav2_route_graph/markers
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/Grid
+      Name: Ground Grid 3D
+      Enabled: true
+      Value: true
+      Cell Size: 0.10
+      Plane: XY
+      Plane Cell Count: 30
+      Color: 95; 100; 105
+    - Class: rviz_default_plugins/MarkerArray
+      Name: SLAM Map (replaceable markers)
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /map/visual_markers
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    # The live LiDAR scan is intentionally NOT rendered in the 3D window: it is
+    # heavy, and the 2D mapping window already draws it over the SLAM map.
+    - Class: rviz_default_plugins/RobotModel
+      Name: Robot 3D realtime
+      Enabled: true
+      Value: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+      Visual Enabled: true
+      Collision Enabled: false
+      Update Interval: 0
+    - Class: rviz_default_plugins/TF
+      Name: TF (diagnostic)
+      Enabled: false
+      Value: false
+      Frame Timeout: 5
+      # Whether the TF tree is shown at all is the operator's choice.  The
+      # marker scale only lengthens the axes - the shaft diameter stays the
+      # same, so a long axis does not become a fat one.
+      Marker Scale: 0.25
+      Show Axes: true
+      Show Arrows: false
+      Show Names: false
+    - Class: rviz_default_plugins/Odometry
+      Name: Hardware Odometry
+      Enabled: false
+      Value: true
+      Topic:
+        Value: /odom
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Keep: 30
+      Shape:
+        Value: Arrow
+        Color: 255; 170; 0
+        Alpha: 0.8
+        Shaft Length: 0.08
+        Shaft Radius: 0.008
+        Head Length: 0.03
+        Head Radius: 0.015
+    - Class: rviz_default_plugins/Path
+      Name: Trajectory Path
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /robot/path
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Color: 46; 204; 113
+      Alpha: 0.9
+      Line Width: 0.02
+      Buffer Length: 4000
+  Enabled: true
+  Global Options:
+    Background Color: 24; 28; 33
+    # Keep the world map fixed; the robot moves through map->odom->base TF.
+    Fixed Frame: map
+    # llvmpipe software rendering under WSLg: 10 FPS keeps the 3D view light
+    # enough to run for hours without starving the dashboard/ROS (see the
+    # mapping config). Raise on native GPU if a smoother orbit is wanted.
+    Frame Rate: 10
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Robot 3D
+      Target Frame: map
+      Distance: 3.00
+      Pitch: 0.62
+      Yaw: 0.78
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0.08
+      Near Clip Distance: 0.01
+Window Geometry:
+  Height: 1080
+  Width: 1920
+  X: 1120
+  Y: 500

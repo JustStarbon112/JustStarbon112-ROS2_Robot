@@ -1,0 +1,36 @@
+collision_monitor:
+  ros__parameters:
+    use_sim_time: false
+    base_frame_id: "base_footprint"
+    odom_frame_id: "odom"
+    # Nav2 velocity smoother output -> collision filter -> wheel controller.
+    cmd_vel_in_topic: "/cmd_vel"
+    cmd_vel_out_topic: "/cmd_vel_safe"
+    # A 20 Hz odom TF can be one update behind a 7 Hz scan over the tunnel;
+    # wait for the next transform instead of dropping the approach check.
+    transform_tolerance: 0.5
+    # Field logs show a full C1M1 revolution can span about 0.8 s. The old
+    # timeout discarded each completed scan before Collision Monitor could
+    # use it. Allow one revolution, then stop if no newer scan arrives.
+    source_timeout: 1.0
+    base_shift_correction: true
+    stop_pub_timeout: 1.0
+    polygons: ["FootprintApproach"]
+    FootprintApproach:
+      type: "polygon"
+      action_type: "approach"
+      footprint_topic: "/local_costmap/published_footprint"
+      # Begin speed reduction farther ahead to account for LiDAR scan and
+      # laptop-to-Pi command latency, especially during forward motion.
+      time_before_collision: 1.2
+      simulation_time_step: 0.1
+      # Ignore isolated LiDAR speckles; a real wall still contributes many points.
+      max_points: 2
+      visualize: true
+      polygon_pub_topic: "/collision_monitor/approach_polygon"
+      enabled: true
+    observation_sources: ["scan"]
+    scan:
+      type: "scan"
+      topic: "/scan/local"
+      enabled: true

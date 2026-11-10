@@ -1,0 +1,262 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+  - Class: nav2_rviz_plugins/Navigation 2
+    Name: Navigation 2
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Ground Grid
+      Enabled: true
+      Value: true
+      Cell Size: 0.25
+      Plane: XY
+      Plane Cell Count: 60
+      Color: 100; 100; 100
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Saved Nav2 Route
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /nav2_route_graph/markers
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/RobotModel
+      Name: Mecanum Robot
+      Enabled: true
+      Value: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+      Visual Enabled: true
+      Collision Enabled: false
+    - Class: rviz_default_plugins/TF
+      Name: Odometry Frames
+      Enabled: true
+      Value: true
+      Frame Timeout: 5
+      Frames:
+        All Enabled: false
+        base_footprint:
+          Value: true
+        front_left_wheel_link:
+          Value: true
+        front_right_wheel_link:
+          Value: true
+        odom:
+          Value: true
+        imu_link:
+          Value: true
+        rear_left_wheel_link:
+          Value: true
+        rear_right_wheel_link:
+          Value: true
+      Marker Scale: 0.16
+      Show Axes: true
+      Show Arrows: false
+      Show Names: false
+    - Class: rviz_default_plugins/LaserScan
+      Name: LiDAR scan
+      # Rainbow intensity coloring mirrors the live scan in the SLAM view.
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /scan/visual
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      # MessageFilter needs room for transforms that arrive after the scan over DDS.
+      Queue Size: 50
+      Style: Points
+      Size: 0.01
+      Size Units: Meters
+      Color Transformer: Intensity
+      Alpha: 1
+      Color: 255; 255; 255
+      Autocompute Intensity Bounds: true
+      Min Intensity: 0
+      Max Intensity: 0
+      Min Color: 0; 0; 0
+      Max Color: 255; 255; 255
+      Use rainbow: true
+      Invert Rainbow: false
+      # Pi targets 7 Hz scans and the tunnel can add a short packet gap.
+      # Retain recent returns long enough to prevent apparent scan blinking.
+      Decay Time: 0.75
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Map (replaceable markers)
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /map/visual_markers
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Global Nav2 costmap
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /global_costmap/visual_cloud
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+      Style: Flat Squares
+      # Match the 0.05 m costmap cell size so adjacent squares do not overlap.
+      Size (m): 0.05
+      Size (Pixels): 2
+      Alpha: 0.82
+      Color Transformer: RGB8
+      Decay Time: 0.3
+      Selectable: false
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Local Nav2 costmap
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /local_costmap/visual_cloud
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+      Style: Flat Squares
+      # Match the 0.05 m costmap cell size so adjacent squares do not overlap.
+      Size (m): 0.05
+      Size (Pixels): 2
+      Alpha: 0.42
+      Color Transformer: RGB8
+      Decay Time: 0.3
+      Selectable: false
+    - Class: nav2_rviz_plugins/ParticleCloud
+      Name: AMCL particles
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /particle_cloud
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Shape: Arrow (Flat)
+      Color: 0; 170; 255
+      Alpha: 0.4
+      Decay Time: 0.25
+    - Class: rviz_default_plugins/Path
+      Name: EKF odometry trail (/odom)
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /robot/odom_path
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Line Style: Lines
+      Line Width: 0.025
+      Color: 0; 220; 255
+      Alpha: 0.95
+    - Class: rviz_default_plugins/Path
+      Name: Global plan
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /plan
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Line Style: Lines
+      Line Width: 0.03
+      Color: 0; 255; 0
+      Alpha: 0.9
+    - Class: rviz_default_plugins/Path
+      Name: Local plan
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /local_plan
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Line Style: Lines
+      Line Width: 0.05
+      Color: 255; 0; 255
+      Alpha: 0.9
+    - Class: rviz_default_plugins/Polygon
+      Name: Global footprint
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /global_costmap/published_footprint
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Color: 255; 170; 0
+      Alpha: 0.6
+    - Class: rviz_default_plugins/Polygon
+      Name: Local footprint
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /local_costmap/published_footprint
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Color: 255; 255; 0
+      Alpha: 0.7
+    - Class: rviz_default_plugins/Image
+      Name: Camera
+      Enabled: false
+      Value: false
+      Topic:
+        Value: /camera/image_raw
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+  Enabled: true
+  Global Options:
+    Background Color: 80; 95; 95
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /goal_pose
+    - Class: nav2_rviz_plugins/GoalTool
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Top Down
+      Angle: 0
+      Scale: 13
+      Target Frame: base_footprint
+Window Geometry:
+  Height: 1080
+  Width: 1920
+  X: 1120
+  Y: 0

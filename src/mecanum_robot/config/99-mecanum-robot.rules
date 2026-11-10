@@ -1,0 +1,4 @@
+# Hardware verified on quan@192.168.137.67.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="0001", SYMLINK+="robot_esp32", MODE="0660", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="f0bf758ff831f111a35d895f30d20014", SYMLINK+="robot_lidar", MODE="0660", GROUP="dialout"
+

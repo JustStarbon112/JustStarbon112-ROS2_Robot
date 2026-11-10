@@ -1,0 +1,19 @@
+[Unit]
+Description=Mecanum hardware gateway container (ESP32/STM32/IMU/camera/LiDAR)
+Documentation=file:///home/quan/DoAn_XeTuHanh_ROS2/start_gateway.sh
+After=docker.service network-online.target
+Wants=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Run docker detached so systemd records a stable successful oneshot instead
+# of keeping the attached docker client alive until it is killed with 137.
+ExecStart=/usr/local/sbin/pi-mecanum-gateway-start.sh
+ExecStop=/usr/bin/docker rm -f mecanum_hardware_gateway
+TimeoutStartSec=45
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

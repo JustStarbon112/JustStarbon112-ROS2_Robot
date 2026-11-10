@@ -1,0 +1,21 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Colcon build artifacts
+build/
+install/
+log/
+
+# ROS bag / runtime logs
+*.mcap
+*.db3
+
+# Firmware build artifacts
+firmware/**/build/
+
+# Caches công cụ agent
+.codex/
+.agent-coordination.json

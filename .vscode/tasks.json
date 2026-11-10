@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ROS: Build workspace",
+      "type": "shell",
+      "command": "source /opt/ros/humble/setup.bash && colcon build --symlink-install --event-handlers console_direct+",
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    },
+    {
+      "label": "RUN: app.py (all-in-one)",
+      "type": "shell",
+      "command": "source /opt/ros/humble/setup.bash && python3 app.py",
+      "options": {"cwd": "${workspaceFolder}"},
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "ROS: RViz + SLAM",
+      "type": "shell",
+      "command": "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 launch mecanum_robot mapping.launch.py",
+      "options": {"cwd": "${workspaceFolder}"},
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Deploy: I/O gateway to Raspberry Pi",
+      "type": "shell",
+      "command": "./scripts/deploy_to_pi.sh",
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    }
+  ]
+}

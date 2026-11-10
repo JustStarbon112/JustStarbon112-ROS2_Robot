@@ -1,0 +1,979 @@
+{
+  "meta": {
+    "args": {
+      "rpm": 30.0,
+      "seconds": 10.0,
+      "settle": 1.0,
+      "pause": 2.0,
+      "directions": null,
+      "probe_floor": false,
+      "probe_seconds": 3.0,
+      "residual_rpm": 9.5,
+      "lpf_hz": 3.0,
+      "active_min_ratio": 0.5,
+      "stdev_max": 8.0,
+      "idle_max_rpm": 6.0,
+      "idle_count_max": 50,
+      "glitch_max": 50,
+      "stop_event_max": 3,
+      "report": "/tmp/8dir_report_session.json",
+      "dry_run": false
+    },
+    "kinematics_check": "match",
+    "run_order": [
+      "forward",
+      "reverse",
+      "left",
+      "right",
+      "forward_left",
+      "reverse_right",
+      "forward_right",
+      "reverse_left"
+    ],
+    "encoder_polarity_assumed": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "tx_matched": true,
+    "idle_state": {
+      "mode": 0,
+      "safety_stop": 1,
+      "pid_enabled": 0,
+      "trim": [
+        -83,
+        -75,
+        -69,
+        -83
+      ]
+    },
+    "max_rpm": 30.0,
+    "safety_clear": true
+  },
+  "directions": {
+    "forward": {
+      "name": "forward",
+      "target_rpm": [
+        30.0,
+        30.0,
+        30.0,
+        30.0
+      ],
+      "duration_s": 10.25,
+      "n_stm_frames": 19,
+      "n_esp_frames": 184,
+      "wheels": {
+        "FL": {
+          "target_rpm": 30.0,
+          "rpm_mean": 42.41,
+          "rpm_stdev": 0.23,
+          "rpm_samples": 19,
+          "esp_raw_mean": -42.42,
+          "pwm_mean": 100.0,
+          "encoder_delta": -6814,
+          "expected_counts": 4719.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 30.0,
+          "rpm_mean": 38.79,
+          "rpm_stdev": 1.43,
+          "rpm_samples": 19,
+          "esp_raw_mean": 38.81,
+          "pwm_mean": 100.0,
+          "encoder_delta": 6379,
+          "expected_counts": 4843.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": 30.0,
+          "rpm_mean": 35.79,
+          "rpm_stdev": 0.46,
+          "rpm_samples": 19,
+          "esp_raw_mean": -35.77,
+          "pwm_mean": 100.0,
+          "encoder_delta": -5967,
+          "expected_counts": 4933.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 30.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 100.0,
+          "encoder_delta": 0,
+          "expected_counts": 4717.0,
+          "glitch_delta": 0,
+          "sign_ok": false,
+          "magnitude_ok": false,
+          "stable": true,
+          "status": "FAIL"
+        }
+      },
+      "anomalies": [
+        "RR: wrong rotation - commanded +30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+        "RR: under-speed - commanded +30.0 rpm, measured +0.0 rpm (< 50%)"
+      ],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          30.0,
+          30.0,
+          30.0,
+          30.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "reverse": {
+      "name": "reverse",
+      "target_rpm": [
+        -30.0,
+        -30.0,
+        -30.0,
+        -30.0
+      ],
+      "duration_s": 10.25,
+      "n_stm_frames": 19,
+      "n_esp_frames": 184,
+      "wheels": {
+        "FL": {
+          "target_rpm": -30.0,
+          "rpm_mean": -41.19,
+          "rpm_stdev": 0.07,
+          "rpm_samples": 19,
+          "esp_raw_mean": 41.2,
+          "pwm_mean": -100.0,
+          "encoder_delta": 6621,
+          "expected_counts": 4717.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": -30.0,
+          "rpm_mean": -41.09,
+          "rpm_stdev": 0.35,
+          "rpm_samples": 19,
+          "esp_raw_mean": -41.08,
+          "pwm_mean": -100.0,
+          "encoder_delta": -6750,
+          "expected_counts": 4841.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": -30.0,
+          "rpm_mean": -37.74,
+          "rpm_stdev": 0.52,
+          "rpm_samples": 19,
+          "esp_raw_mean": 37.83,
+          "pwm_mean": -100.0,
+          "encoder_delta": 6315,
+          "expected_counts": 4931.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": -30.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": -100.0,
+          "encoder_delta": 0,
+          "expected_counts": 4715.0,
+          "glitch_delta": 0,
+          "sign_ok": false,
+          "magnitude_ok": false,
+          "stable": true,
+          "status": "FAIL"
+        }
+      },
+      "anomalies": [
+        "RR: wrong rotation - commanded -30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+        "RR: under-speed - commanded -30.0 rpm, measured +0.0 rpm (< 50%)"
+      ],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          -30.0,
+          -30.0,
+          -30.0,
+          -30.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "left": {
+      "name": "left",
+      "target_rpm": [
+        -30.0,
+        30.0,
+        30.0,
+        -30.0
+      ],
+      "duration_s": 10.21,
+      "n_stm_frames": 19,
+      "n_esp_frames": 185,
+      "wheels": {
+        "FL": {
+          "target_rpm": -30.0,
+          "rpm_mean": -41.6,
+          "rpm_stdev": 0.56,
+          "rpm_samples": 19,
+          "esp_raw_mean": 41.66,
+          "pwm_mean": -100.0,
+          "encoder_delta": 6688,
+          "expected_counts": 4719.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 30.0,
+          "rpm_mean": 40.18,
+          "rpm_stdev": 0.3,
+          "rpm_samples": 19,
+          "esp_raw_mean": 40.13,
+          "pwm_mean": 100.0,
+          "encoder_delta": 6642,
+          "expected_counts": 4844.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": 30.0,
+          "rpm_mean": 36.51,
+          "rpm_stdev": 0.52,
+          "rpm_samples": 19,
+          "esp_raw_mean": -36.55,
+          "pwm_mean": 100.0,
+          "encoder_delta": -6144,
+          "expected_counts": 4933.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": -30.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": -100.0,
+          "encoder_delta": 0,
+          "expected_counts": 4717.0,
+          "glitch_delta": 0,
+          "sign_ok": false,
+          "magnitude_ok": false,
+          "stable": true,
+          "status": "FAIL"
+        }
+      },
+      "anomalies": [
+        "RR: wrong rotation - commanded -30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+        "RR: under-speed - commanded -30.0 rpm, measured +0.0 rpm (< 50%)"
+      ],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          -30.0,
+          30.0,
+          30.0,
+          -30.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "right": {
+      "name": "right",
+      "target_rpm": [
+        30.0,
+        -30.0,
+        -30.0,
+        30.0
+      ],
+      "duration_s": 10.25,
+      "n_stm_frames": 18,
+      "n_esp_frames": 184,
+      "wheels": {
+        "FL": {
+          "target_rpm": 30.0,
+          "rpm_mean": 41.78,
+          "rpm_stdev": 0.72,
+          "rpm_samples": 18,
+          "esp_raw_mean": -41.8,
+          "pwm_mean": 100.0,
+          "encoder_delta": -6679,
+          "expected_counts": 4456.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": -30.0,
+          "rpm_mean": -41.04,
+          "rpm_stdev": 1.31,
+          "rpm_samples": 18,
+          "esp_raw_mean": -40.95,
+          "pwm_mean": -101.3,
+          "encoder_delta": -6722,
+          "expected_counts": 4574.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": -30.0,
+          "rpm_mean": -39.46,
+          "rpm_stdev": 1.82,
+          "rpm_samples": 18,
+          "esp_raw_mean": 39.33,
+          "pwm_mean": -102.7,
+          "encoder_delta": 6579,
+          "expected_counts": 4658.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 30.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 18,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 100.0,
+          "encoder_delta": 0,
+          "expected_counts": 4454.0,
+          "glitch_delta": 0,
+          "sign_ok": false,
+          "magnitude_ok": false,
+          "stable": true,
+          "status": "FAIL"
+        }
+      },
+      "anomalies": [
+        "RR: wrong rotation - commanded +30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+        "RR: under-speed - commanded +30.0 rpm, measured +0.0 rpm (< 50%)"
+      ],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          30.0,
+          -30.0,
+          -30.0,
+          30.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "forward_left": {
+      "name": "forward_left",
+      "target_rpm": [
+        0.0,
+        30.0,
+        30.0,
+        0.0
+      ],
+      "duration_s": 10.25,
+      "n_stm_frames": 18,
+      "n_esp_frames": 186,
+      "wheels": {
+        "FL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 18,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "FR": {
+          "target_rpm": 30.0,
+          "rpm_mean": 41.41,
+          "rpm_stdev": 0.47,
+          "rpm_samples": 18,
+          "esp_raw_mean": 41.4,
+          "pwm_mean": 100.0,
+          "encoder_delta": 6876,
+          "expected_counts": 4573.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": 30.0,
+          "rpm_mean": 38.14,
+          "rpm_stdev": 0.32,
+          "rpm_samples": 18,
+          "esp_raw_mean": -38.1,
+          "pwm_mean": 100.0,
+          "encoder_delta": -6433,
+          "expected_counts": 4658.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 18,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          0.0,
+          30.0,
+          30.0,
+          0.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "reverse_right": {
+      "name": "reverse_right",
+      "target_rpm": [
+        0.0,
+        -30.0,
+        -30.0,
+        0.0
+      ],
+      "duration_s": 10.25,
+      "n_stm_frames": 18,
+      "n_esp_frames": 186,
+      "wheels": {
+        "FL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 18,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "FR": {
+          "target_rpm": -30.0,
+          "rpm_mean": -42.03,
+          "rpm_stdev": 0.57,
+          "rpm_samples": 18,
+          "esp_raw_mean": -42.05,
+          "pwm_mean": -100.0,
+          "encoder_delta": -6995,
+          "expected_counts": 4574.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": -30.0,
+          "rpm_mean": -38.37,
+          "rpm_stdev": 0.1,
+          "rpm_samples": 18,
+          "esp_raw_mean": 38.42,
+          "pwm_mean": -100.0,
+          "encoder_delta": 6525,
+          "expected_counts": 4658.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 18,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          0.0,
+          -30.0,
+          -30.0,
+          0.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "forward_right": {
+      "name": "forward_right",
+      "target_rpm": [
+        30.0,
+        0.0,
+        0.0,
+        30.0
+      ],
+      "duration_s": 10.25,
+      "n_stm_frames": 19,
+      "n_esp_frames": 186,
+      "wheels": {
+        "FL": {
+          "target_rpm": 30.0,
+          "rpm_mean": 42.8,
+          "rpm_stdev": 0.73,
+          "rpm_samples": 19,
+          "esp_raw_mean": -42.82,
+          "pwm_mean": 100.0,
+          "encoder_delta": -6911,
+          "expected_counts": 4717.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.64,
+          "pwm_mean": 0.0,
+          "encoder_delta": 110,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-ANOMALY"
+        },
+        "RL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "RR": {
+          "target_rpm": 30.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 100.0,
+          "encoder_delta": 0,
+          "expected_counts": 4715.0,
+          "glitch_delta": 0,
+          "sign_ok": false,
+          "magnitude_ok": false,
+          "stable": true,
+          "status": "FAIL"
+        }
+      },
+      "anomalies": [
+        "FR: IDLE but encoder moved +110 counts (limit +/-50)",
+        "RR: wrong rotation - commanded +30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+        "RR: under-speed - commanded +30.0 rpm, measured +0.0 rpm (< 50%)"
+      ],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          30.0,
+          0.0,
+          0.0,
+          30.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "reverse_left": {
+      "name": "reverse_left",
+      "target_rpm": [
+        -30.0,
+        0.0,
+        0.0,
+        -30.0
+      ],
+      "duration_s": 10.21,
+      "n_stm_frames": 19,
+      "n_esp_frames": 185,
+      "wheels": {
+        "FL": {
+          "target_rpm": -30.0,
+          "rpm_mean": -41.83,
+          "rpm_stdev": 0.81,
+          "rpm_samples": 19,
+          "esp_raw_mean": 41.89,
+          "pwm_mean": -100.0,
+          "encoder_delta": 6706,
+          "expected_counts": 4717.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": -1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "RL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "RR": {
+          "target_rpm": -30.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 19,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": -100.0,
+          "encoder_delta": 1,
+          "expected_counts": 4715.0,
+          "glitch_delta": 0,
+          "sign_ok": false,
+          "magnitude_ok": false,
+          "stable": true,
+          "status": "FAIL"
+        }
+      },
+      "anomalies": [
+        "RR: wrong rotation - commanded -30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+        "RR: under-speed - commanded -30.0 rpm, measured +0.0 rpm (< 50%)"
+      ],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          -30.0,
+          0.0,
+          0.0,
+          -30.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        0
+      ],
+      "window_control_kind": [
+        3
+      ]
+    }
+  },
+  "probes": {},
+  "polarity_verdict": {
+    "FL": {
+      "assumed": 1,
+      "votes_for": 0,
+      "votes_against": 6,
+      "consistent": false
+    },
+    "FR": {
+      "assumed": 1,
+      "votes_for": 6,
+      "votes_against": 0,
+      "consistent": true
+    },
+    "RL": {
+      "assumed": 1,
+      "votes_for": 0,
+      "votes_against": 6,
+      "consistent": false
+    },
+    "RR": {
+      "assumed": 1,
+      "votes_for": 0,
+      "votes_against": 0,
+      "consistent": false
+    }
+  },
+  "trim_suggestion": {
+    "relative_error": [
+      0.3965,
+      0.3475,
+      0.2509,
+      -0.995
+    ],
+    "trim_current": [
+      -83,
+      -75,
+      -69,
+      -83
+    ],
+    "trim_delta": [
+      -40,
+      -40,
+      -30,
+      40
+    ],
+    "trim_suggested": [
+      -100,
+      -100,
+      -99,
+      -43
+    ],
+    "note": "report-only; apply via TRIM,<fl>,<fr>,<rl>,<rr> after review"
+  },
+  "anomalies": [
+    "forward: RR: wrong rotation - commanded +30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+    "forward: RR: under-speed - commanded +30.0 rpm, measured +0.0 rpm (< 50%)",
+    "reverse: RR: wrong rotation - commanded -30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+    "reverse: RR: under-speed - commanded -30.0 rpm, measured +0.0 rpm (< 50%)",
+    "left: RR: wrong rotation - commanded -30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+    "left: RR: under-speed - commanded -30.0 rpm, measured +0.0 rpm (< 50%)",
+    "right: RR: wrong rotation - commanded +30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+    "right: RR: under-speed - commanded +30.0 rpm, measured +0.0 rpm (< 50%)",
+    "forward_right: FR: IDLE but encoder moved +110 counts (limit +/-50)",
+    "forward_right: RR: wrong rotation - commanded +30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+    "forward_right: RR: under-speed - commanded +30.0 rpm, measured +0.0 rpm (< 50%)",
+    "reverse_left: RR: wrong rotation - commanded -30.0 rpm but measured +0.0 rpm (check motor/encoder polarity)",
+    "reverse_left: RR: under-speed - commanded -30.0 rpm, measured +0.0 rpm (< 50%)"
+  ],
+  "n_anomalies": 13,
+  "stop_events_all": [
+    {
+      "t": 948.363,
+      "mode": 0,
+      "safety_stop": 1,
+      "link_ok": 1
+    },
+    {
+      "t": 948.863,
+      "mode": 1,
+      "safety_stop": 0,
+      "link_ok": 1
+    },
+    {
+      "t": 1053.863,
+      "mode": 0,
+      "safety_stop": 1,
+      "link_ok": 1
+    }
+  ],
+  "tx": [
+    "[both] MODE,MANUAL",
+    "[stm32] WHEELRPM,MANUAL,30.0,30.0,30.0,30.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,-30.0,-30.0,-30.0,-30.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,-30.0,30.0,30.0,-30.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,30.0,-30.0,-30.0,30.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,30.0,30.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,-30.0,-30.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,30.0,0.0,0.0,30.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,-30.0,0.0,0.0,-30.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[both] STOP"
+  ]
+}

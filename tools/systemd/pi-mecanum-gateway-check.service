@@ -1,0 +1,12 @@
+[Unit]
+Description=Restart the mecanum gateway container if it died
+Documentation=file:///usr/local/sbin/pi-mecanum-gateway-check.sh
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pi-mecanum-gateway-check.sh
+# Allow time for Docker and the serial/I2C nodes to start.
+TimeoutStartSec=120
+KillMode=control-group

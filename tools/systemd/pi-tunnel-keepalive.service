@@ -1,0 +1,11 @@
+[Unit]
+Description=Check and recover the Raspberry Pi tunnel and Fast DDS endpoint
+Documentation=file:///usr/local/sbin/pi-tunnel-keepalive.sh
+After=pi-tunnel.service
+Wants=pi-tunnel.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pi-tunnel-keepalive.sh
+# Kiem tra moi 30s qua timer. Neu tunnel chet, script bat lai pi-tunnel.service.
+TimeoutStartSec=60

@@ -1,0 +1,23 @@
+[Unit]
+Description=FastDDS Discovery Server (ROS 2 over WSL <-> Raspberry Pi tunnel)
+Documentation=file:///usr/local/sbin/fastdds-discovery.sh
+# The server binds the WSL side of the SSH TUN. The tunnel unit starts first;
+# Restart=always retries if tun0 is briefly absent during boot/resume.
+After=network-online.target pi-tunnel.service
+Wants=network-online.target pi-tunnel.service
+# The SSH TUN interface is removed and recreated when pi-tunnel.service
+# reconnects. Restart this participant together with the tunnel so Fast DDS
+# cannot remain attached to the previous tun0 interface instance.
+PartOf=pi-tunnel.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/fastdds-discovery.sh
+Restart=always
+RestartSec=2
+SuccessExitStatus=143
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

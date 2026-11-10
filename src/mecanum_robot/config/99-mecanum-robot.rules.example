@@ -1,0 +1,5 @@
+# Values verified on Raspberry Pi quan@192.168.137.67 on 2026-09-29.
+# ESP32: CP2102 serial 0001, currently /dev/ttyUSB1.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="0001", SYMLINK+="robot_esp32", MODE="0660", GROUP="dialout"
+# SLAMTEC C1: CP2102N, currently /dev/ttyUSB0.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="f0bf758ff831f111a35d895f30d20014", SYMLINK+="robot_lidar", MODE="0660", GROUP="dialout"

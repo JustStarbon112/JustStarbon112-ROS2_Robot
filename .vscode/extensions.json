@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "ms-python.python",
+    "ms-iot.vscode-ros",
+    "ms-vscode.cpptools",
+    "redhat.vscode-xml",
+    "redhat.vscode-yaml",
+    "ms-vscode-remote.remote-ssh"
+  ]
+}

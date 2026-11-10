@@ -1,0 +1,11 @@
+# Measured effective x1 counts per output-wheel revolution, order FL/FR/RL/RR.
+robot_controller:
+  ros__parameters:
+    # Calibrated 2026-10-24 from three 2.00 m straight runs per wheel
+    # (averaged measured distance -> CPR_new = CPR_old * measured / 2.00):
+    #   FL 1.9290 m -> 1048.4   FR 1.9818 m -> 1076.1
+    #   RL 2.0147 m -> 1096.0   RR 1.9301 m -> 1048.0
+    encoder_cpr_fl: 1048.4
+    encoder_cpr_fr: 1076.1
+    encoder_cpr_rl: 1096.0
+    encoder_cpr_rr: 1048.0

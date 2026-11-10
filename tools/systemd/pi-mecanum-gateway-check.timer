@@ -1,0 +1,12 @@
+[Unit]
+Description=Check every minute that the mecanum gateway container is running
+
+[Timer]
+# Check soon after boot and every 30 seconds thereafter.
+OnBootSec=20s
+OnUnitActiveSec=30s
+AccuracySec=3s
+Unit=pi-mecanum-gateway-check.service
+
+[Install]
+WantedBy=timers.target

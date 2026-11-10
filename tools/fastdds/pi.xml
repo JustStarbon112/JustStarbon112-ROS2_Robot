@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<dds>
+  <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+    <transport_descriptors>
+      <transport_descriptor>
+        <transport_id>mecanum_tunnel_udp</transport_id>
+        <type>UDPv4</type>
+        <interfaceWhiteList><address>10.200.0.2</address><address>127.0.0.1</address></interfaceWhiteList>
+      </transport_descriptor>
+      <transport_descriptor><transport_id>mecanum_local_shm</transport_id><type>SHM</type></transport_descriptor>
+    </transport_descriptors>
+    <participant profile_name="mecanum_tunnel_participant" is_default_profile="true">
+      <rtps><userTransports><transport_id>mecanum_tunnel_udp</transport_id><transport_id>mecanum_local_shm</transport_id></userTransports><useBuiltinTransports>false</useBuiltinTransports></rtps>
+    </participant>
+  </profiles>
+</dds>

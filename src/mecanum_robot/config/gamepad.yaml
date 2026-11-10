@@ -1,0 +1,51 @@
+# Sony DualShock 4 v2 (CUH-ZCT2G) — Linux reports it as "Wireless Controller".
+# Axes:  0 LX, 1 LY, 2 L2, 3 RX, 4 RY, 5 R2, 6 DX, 7 DY
+# Buttons: 0 Cross, 1 Circle, 2 Triangle, 3 Square, 4 L1, 5 R1, 6 L2, 7 R2,
+#          8 Share, 9 Options, 10 L3, 11 R3, 12 PS
+#
+# Bố cục điều khiển (2026-10-24):
+#   CẦN TRÁI  = mecanum 360°: Y lên/xuống = tiến/lùi, X ngang = đi ngang —
+#               đẩy chéo để robot đi 4 hướng chéo trên MỘT cần.
+#   CẦN PHẢI  = CHỈ 4 hướng như robot bánh cao su thông thường:
+#               Y lên/xuống = tiến/lùi (cộng thêm kênh tiến của cần trái),
+#               X ngang = quay trái/phải (wz), KHÔNG đi ngang và KHÔNG chéo.
+#   L1 (giữ)  = deadman, bắt buộc để robot chạy.
+#   L1 + R2   = quay tại chỗ sang phải; L1 + L2 = quay tại chỗ sang trái.
+#   R1        = turbo ×1.6.
+gamepad_driver:
+  ros__parameters:
+    # Teleop is enabled only after the operator explicitly selects MANUAL.
+    enabled: false
+    axis_linear_x: 1            # cần trái Y — tiến/lùi (mecanum 360°)
+    axis_linear_x_right: 4      # cần phải Y — kênh tiến/lùi phụ (xe thường)
+    axis_linear_y: 0            # cần trái X — đi ngang (strafe mecanum)
+    axis_angular_yaw: 3         # cần phải X — quay trái/phải (wz)
+    # JGA25-370 60 RPM -> 0.2513 m/s wheel speed. Keep the teleop ceiling below
+    # that so the velocity smoother/controller never saturates the PID loop.
+    # CAN TRAI la can 360 do: de cung mot he so cho ca tien va ngan, vi vay
+    # day can 45 do tao ra MOT duong cheo that su (2 banh 'du' dung hoan toan).
+    # Neu 2 he so khac nhau, 2 banh 'du' luon chay mot nhipp nho -> canh cheo
+    # bi "nhieu" va robot meo.
+    scale_linear_x: 0.22
+    scale_linear_y: 0.22
+    scale_angular_yaw: 0.90
+    # L1 + R2 quay phải; L1 + L2 quay trái. Thả tổ hợp là dừng.
+    turn_around_enabled: true
+    turn_around_button: 7       # R2 (button)
+    turn_around_axis: 5         # R2 (analog trigger)
+    turn_around_threshold: 0.4
+    turn_around_yaw: 0.90       # rad/s
+    turn_around_default_sign: -1.0  # -1 = clockwise (phải), +1 = counter-clockwise
+    turn_left_button: 6       # L2 button
+    turn_left_axis: 2         # L2 analog trigger
+    turn_left_threshold: 0.4
+    deadzone: 0.08
+    # Deadzone của cần trái áp dụng theo bán kính vector (X,Y), giữ nguyên góc
+    # chéo thay vì lọc riêng từng trục.
+    enable_button: 4       # L1 deadman: hold to move
+    turbo_button: 5        # R1 turbo
+    turbo_scale: 1.6
+    joy_timeout_s: 0.5
+    # Newest joystick state is applied at this fixed rate. This bounds serial
+    # motor command traffic even if the device/UDP source emits >50 Joy frames/s.
+    publish_rate_hz: 50.0

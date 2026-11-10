@@ -1,0 +1,43 @@
+<!-- Through-poses counterpart to mecanum_navigate_to_pose.xml. -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="__RECOVERY_RETRIES__" name="MecanumNavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputeAndSmoothPath">
+            <Sequence name="PlanPath">
+              <ReactiveSequence>
+                <!-- Keep this smaller than the goal checker tolerance: a
+                     nearby crossing must not count as visiting a station. -->
+                <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.08"/>
+                <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              </ReactiveSequence>
+            </Sequence>
+            <ClearEntireCostmap name="ClearLocalCostmap-PlanFailure" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <Fallback name="FollowCollisionCheckedSmoothPathOrRawPlan">
+          <Sequence name="SmoothOnlyWhenCollisionFree">
+            <SmoothPath unsmoothed_path="{path}" smoothed_path="{smoothed_path}" smoother_id="simple_smoother" check_for_collisions="true"/>
+            <FollowPath path="{smoothed_path}" controller_id="FollowPath"/>
+          </Sequence>
+          <RecoveryNode number_of_retries="1" name="FollowPlannerPathIfSmoothingWouldCollide">
+            <FollowPath path="{path}" controller_id="FollowPath"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </Fallback>
+      </PipelineSequence>
+      <ReactiveFallback name="MecanumRecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearCostmaps">
+            <ClearEntireCostmap name="ClearLocalCostmap-Recovery" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </Sequence>
+          <BackUp backup_dist="__BACKUP_DISTANCE__" backup_speed="__BACKUP_SPEED__"/>
+          <Spin spin_dist="__SPIN_DISTANCE__"/>
+          <Wait wait_duration="__WAIT_DURATION__"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

@@ -1,0 +1,86 @@
+hardware_bridge:
+  ros__parameters:
+    esp32_port: /dev/robot_esp32
+    stm32_port: /dev/serial0
+    baud: 0
+    esp32_baud: 921600
+    stm32_baud: 115200
+    lidar_yaw_offset_deg: 180.0
+    esp32_encdir: -1,1,-1,1
+scan_throttle:
+  ros__parameters:
+    # SLLIDAR Standard mode produces about 10 scans/s. Token bucket targets an
+    # average 7 Hz over the Pi-to-laptop tunnel; depth-1 QoS drops stale scans.
+    rate_hz: 7.0
+    decimate: 2
+icm20948:
+  ros__parameters:
+    i2c_bus: 1
+    address: 104
+    frame_id: imu_link
+    publish_rate_hz: 25.0
+    calibration_samples: 300
+    accel_cutoff_hz: 3.0
+    gyro_cutoff_hz: 8.0
+    gyro_deadband_dps: 0.15
+    stationary_gyro_dps: 0.35
+    bias_adapt_rate: 0.002
+robot_controller:
+  ros__parameters:
+    mass_kg: 4.6
+    wheel_diameter_m: 0.08
+    chassis_length_m: 0.36
+    chassis_width_m: 0.26
+    wheelbase_m: 0.237958
+    track_width_m: 0.209557
+    encoder_ppr_motor: 11.0
+    gear_ratio: 103.0
+    encoder_cpr_fl: 1048.4
+    encoder_cpr_fr: 1076.1
+    encoder_cpr_rl: 1096.0
+    encoder_cpr_rr: 1048.0
+    max_motor_rpm: 60.0
+    lidar_yaw_offset_deg: 180.0
+    nav_scan_timeout_s: 0.75
+    # ESP32 firmware applies esp32_encdir before publishing RPM and counts.
+    # Keep downstream odometry/RPM relay at identity to avoid flipping twice.
+    encoder_polarity: [1, 1, 1, 1]
+    motion_guard_enabled: true
+    motion_guard_manual_only: false
+    motion_guard_speed_mps: 0.05
+    motion_guard_yaw_rate_rad_s: 0.08
+    motion_guard_accel_mps2: 0.18
+    motion_guard_gyro_rad_s: 0.06
+    motion_guard_debounce_s: 0.6
+    motion_guard_imu_timeout_s: 0.5
+    heading_hold_enabled: false
+    encoder_fresh_timeout_s: 0.75
+    imu_gyro_yaw_variance_floor: 0.0004
+    encoder_yaw_rate_variance: 0.0016
+    scan_kalman_enabled: true
+    scan_kalman_process_variance: 0.02
+    scan_kalman_measurement_variance: 0.01
+    scan_kalman_innovation_gate_m: 0.3
+    scan_kalman_reset_after_s: 0.5
+    nav_max_xy_speed_mps: 0.25
+    nav_max_lateral_speed_mps: 0.18
+    nav_max_rotation_radps: 1.1
+    nav_speed_scale: 1.0
+    nav_pwm_limit: 200
+    manual_pwm_limit: 140
+usb_camera:
+  ros__parameters:
+    device: /dev/video0
+    width: 640
+    height: 480
+    fps: 15.0
+    capture_format: YUYV
+    frame_id: base_link
+    publish_raw: false
+    jpeg_quality: 45
+slam_toolbox:
+  ros__parameters:
+    resolution: 0.05
+    max_laser_distance: 8.0
+    minimum_travel_distance: 0.1
+    transform_tolerance: 0.5

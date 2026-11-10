@@ -1,0 +1,28 @@
+[Unit]
+Description=Raspberry Pi Hotspot SSH Tunnel
+# Relay 127.0.0.1:2222 -> Pi:22 la DUONG BOOTSTRAP cua chinh phien tunnel.
+# Phai len truoc tunnel, neu khong phien SSH se that lai trong khi relay chua
+# san sang -> mat ~10s v moi lan khoi dong lai.
+Requires=pi-portproxy-relay.service
+After=pi-portproxy-relay.service
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/pi-tunnel-run.sh
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+# 143 = SIGTERM: canh dung khi nguoi dung "pi-tunnel down" -> KHONG coi la loi.
+SuccessExitStatus=143
+# Khi service biet stop co tinh, dung restart lai (chi khi no that bai crash).
+RestartPreventExitStatus=143
+# Tunnel phai luon ton tai: neu no bi stop, dung cho WSL tu tat.
+# Bo comment dong nay neu ban muon WSL idle-out duoc.
+StartLimitBurst=0
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

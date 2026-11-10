@@ -1,0 +1,38 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug dashboard app.py",
+      "type": "python",
+      "request": "launch",
+      "module": "mecanum_robot.app",
+      "console": "integratedTerminal",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src/mecanum_robot:/opt/ros/humble/lib/python3.10/site-packages",
+        "ROS_DOMAIN_ID": "17"
+      }
+    },
+    {
+      "name": "Debug laptop controller",
+      "type": "python",
+      "request": "launch",
+      "module": "mecanum_robot.laptop_controller",
+      "console": "integratedTerminal",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src/mecanum_robot:/opt/ros/humble/lib/python3.10/site-packages",
+        "ROS_DOMAIN_ID": "17"
+      }
+    },
+    {
+      "name": "Debug Pi I/O bridge (local hardware test)",
+      "type": "python",
+      "request": "launch",
+      "module": "mecanum_robot.hardware_bridge",
+      "console": "integratedTerminal",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src/mecanum_robot:/opt/ros/humble/lib/python3.10/site-packages",
+        "ROS_DOMAIN_ID": "17"
+      }
+    }
+  ]
+}

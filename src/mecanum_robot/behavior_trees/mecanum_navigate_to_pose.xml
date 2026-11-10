@@ -1,0 +1,42 @@
+<!--
+  Holonomic Mecanum navigation: replan, smooth each global path, then follow.
+  Recovery is bounded and tries local clearing, a short reverse, a partial
+  turn and a short wait before reporting failure to the operator.
+-->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="__RECOVERY_RETRIES__" name="MecanumNavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputeAndSmoothPath">
+            <Sequence name="PlanPath">
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+            </Sequence>
+            <ClearEntireCostmap name="ClearLocalCostmap-PlanFailure" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <Fallback name="FollowCollisionCheckedSmoothPathOrRawPlan">
+          <Sequence name="SmoothOnlyWhenCollisionFree">
+            <SmoothPath unsmoothed_path="{path}" smoothed_path="{smoothed_path}" smoother_id="simple_smoother" check_for_collisions="true"/>
+            <FollowPath path="{smoothed_path}" controller_id="FollowPath"/>
+          </Sequence>
+          <RecoveryNode number_of_retries="1" name="FollowPlannerPathIfSmoothingWouldCollide">
+            <FollowPath path="{path}" controller_id="FollowPath"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </Fallback>
+      </PipelineSequence>
+      <ReactiveFallback name="MecanumRecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearCostmaps">
+            <ClearEntireCostmap name="ClearLocalCostmap-Recovery" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </Sequence>
+          <BackUp backup_dist="__BACKUP_DISTANCE__" backup_speed="__BACKUP_SPEED__"/>
+          <Spin spin_dist="__SPIN_DISTANCE__"/>
+          <Wait wait_duration="__WAIT_DURATION__"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

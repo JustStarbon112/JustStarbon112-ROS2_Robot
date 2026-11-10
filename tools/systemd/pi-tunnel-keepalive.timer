@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer that checks the tunnel every 30 seconds
+
+[Timer]
+# Start shortly after boot and repeat from completion, including after resume.
+OnBootSec=15s
+OnUnitActiveSec=30s
+AccuracySec=3s
+Unit=pi-tunnel-keepalive.service
+
+[Install]
+WantedBy=timers.target

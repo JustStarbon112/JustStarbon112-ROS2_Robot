@@ -27,6 +27,7 @@ bản riêng cho từng agent — mọi thứ nằm ở đây và trỏ tới `d
 | 3 | `docs/DECISIONS.md` | Các quyết định kiến trúc đã chốt (ADR). |
 | 4 | `docs/CHANGELOG.md` | Các entry gần nhất — biết agent trước đã làm gì. |
 | 5 | `docs/PLAN_CAMERA_LIDAR_AI.md` | Kế hoạch kỹ thuật đầy đủ + số đo audit 2026-11-10. |
+| 6 | `docs/CAMERA_DIAGNOSIS.md` | Bằng chứng camera hỏng ở tầng thiết bị + cách kiểm tra. |
 
 Chỉ mở `README.md` / `PROJECT_STATE_AND_RECOVERY.md` khi cần chi tiết sâu.
 
@@ -121,6 +122,10 @@ Chỉ mở `README.md` / `PROJECT_STATE_AND_RECOVERY.md` khi cần chi tiết s�
 
 ## 7. Trạng thái hiện tại
 
-Xem `docs/STATUS.md`. Tóm tắt 2026-11-10: **Phase 0 chưa làm** — camera không ra frame,
-LiDAR không publish `/scan_full`, DDS Pi↔laptop đang chết, đồng hồ Pi lệch 6 ngày.
-Chi tiết + số đo: `docs/PLAN_CAMERA_LIDAR_AI.md`.
+Xem `docs/STATUS.md`. Tóm tắt 2026-11-10 16:10:
+- ✅ Đồng hồ Pi đã đúng (đặt tay), **LiDAR / ESP32 / STM32 / IMU đều chạy**.
+- 🟡 Camera **không xuất dữ liệu ở tầng thiết bị** — chờ thao tác vật lý,
+  xem `docs/CAMERA_DIAGNOSIS.md`.
+- 🟠 DDS thấy node nhưng **không thấy topic** (SEDP không qua discovery server).
+- 🟠 Giờ Pi chưa bền (không RTC/NTP) — khởi động lại là DDS chết lại.
+Chi tiết + số đo: `docs/PLAN_CAMERA_LIDAR_AI.md`, `docs/STATUS.md`.

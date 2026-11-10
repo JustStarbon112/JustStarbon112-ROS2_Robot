@@ -22,3 +22,4 @@
 | Khu vực | Agent | Từ | Đến | Kết quả |
 |---|---|---|---|---|
 | `AGENTS.md`, `docs/**`, `tools/docs_check.sh`, `COORDINATION.md`, `.gitignore` | OpenCode | 2026-11-10 14:55 | 2026-11-10 15:08 | Xong — bộ tài liệu phối hợp đã tạo, `docs_check.sh` PASS |
+| `docs/**` (chẩn đoán camera + STATUS) | OpenCode | 2026-11-10 15:30 | 2026-11-10 16:10 | Xong — thêm `docs/CAMERA_DIAGNOSIS.md`, viết lại STATUS, cập nhật CHANGELOG |

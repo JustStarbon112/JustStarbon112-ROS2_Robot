@@ -21,6 +21,16 @@ Ghi chú:
 - Nếu chưa test được, ghi rõ `chưa test` + lý do — **không được bỏ trống**.
 - Nếu revert, vẫn thêm entry mới mô tả việc revert.
 
+## 2026-11-14 03:40 · Claude
+**Phase:** 2 — dọn cấu hình trim cũ
+**Đổi:** `~/.config/mecanum_robot/wheel_trim.json` (−5,−1,6,6 → 0,0,0,0; bản cũ `.bak-2026-11-14`) · `docs/STATUS.md`.
+**Vì sao:** trim tự học phía laptop đã bị bỏ qua từ khi `wheel_pid.json` có trim hiệu chuẩn (ADR-015);
+đặt về 0 để không còn số cũ gây nhầm.
+**Test:** `load_wheel_trim()` → (0, 0, 0, 0). Không ảnh hưởng hành vi (controller dùng trim trong `wheel_pid.json`).
+**Kết quả:** ĐẠT.
+**Tiếp theo:** thử robot trên sàn với PID mới.
+**Rủi ro / chưa làm:** không.
+
 ## 2026-11-14 03:25 · Claude
 **Phase:** 2 — hiệu chuẩn PID/trim 4 bánh: quay đều, bám lệnh ±2 % ở 20–60 RPM, hết chập chờn
 **Đổi:** `~/.config/mecanum_robot/wheel_pid.json` (PID mọi bánh `(0.5, 2.0, 0.0)`, trim `[0,0,0,0]`;

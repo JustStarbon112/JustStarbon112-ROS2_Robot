@@ -1,6 +1,6 @@
 # TRẠNG THÁI HIỆN TẠI
 
-> Cập nhật: **2026-11-14 03:25 · Claude**
+> Cập nhật: **2026-11-14 03:40 · Claude**
 > Phase: **3 — đã hiệu chuẩn camera↔LiDAR bằng số đo thật (ADR-014); chờ người dùng nhìn overlay trên app**
 >
 > Sự kiện 2026-11-13: thẻ nhớ Pi hỏng, đã flash lại (Raspberry Pi OS Bookworm). Đã khôi phục toàn bộ
@@ -131,6 +131,7 @@ Kiểm chứng: overlay production trên thùng carton và tấm xốp đều n�
   dao động ±1.3–4.3 RPM, quãng đường 4 bánh lệch ≤ 1.6 % (`scripts/8dir_report_2026-11-14_tuned.json`).
   Bất đối xứng chiều của RL được khâu I bù hết.
 - Chưa kiểm trên sàn có tải.
+- `wheel_trim.json` (trim tự học phía laptop) đặt về 0 — không dùng khi đã có trim hiệu chuẩn.
 
 ## 5. Bất biến được giữ
 

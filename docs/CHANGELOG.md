@@ -21,6 +21,160 @@ Ghi chú:
 - Nếu chưa test được, ghi rõ `chưa test` + lý do — **không được bỏ trống**.
 - Nếu revert, vẫn thêm entry mới mô tả việc revert.
 
+## 2026-11-14 03:25 · Claude
+**Phase:** 2 — hiệu chuẩn PID/trim 4 bánh: quay đều, bám lệnh ±2 % ở 20–60 RPM, hết chập chờn
+**Đổi:** `~/.config/mecanum_robot/wheel_pid.json` (PID mọi bánh `(0.5, 2.0, 0.0)`, trim `[0,0,0,0]`;
+bản cũ `wheel_pid.json.bak-2026-11-14`) · `src/mecanum_robot/mecanum_robot/wheel_pid_store.py` (mặc định
+cùng giá trị, thay Kp=8 / trim (-5,-1,6,6)) · `scripts/calibrate_mecanum_8_directions.py` (sửa lỗi đơn vị
+`derive_trim`) · `scripts/8dir_calibration_2026-11-14.json`, `scripts/pid_sweep_2026-11-14.json`,
+`scripts/8dir_report_2026-11-14_tuned.json` (báo cáo mới) · `docs/DECISIONS.md` (ADR-015) ·
+`docs/STATUS.md` · `PROJECT_STATE_AND_RECOVERY.md`.
+**Vì sao:** bánh chập chờn ở test 8 hướng 02:30. Đo được: (1) PWM 255 vòng hở cả 4 motor ~72 RPM
+— motor đủ mạnh; (2) cấu hình cũ Kp 0.7, **Ki 0**, trim −84/−74/−66/−84 cho lệnh 35 RPM chỉ ra
+**9–12 RPM (−70 %)**, 55 RPM ra 41–45 RPM; (3) trim âm lớn đẩy PWM lùi tốc độ thấp xuống dưới ngưỡng
+khởi động motor → PID săn (lệch 28 %, PWM σ tới 43); (4) `derive_trim` chia sai số m/s cho
+`max(reference, 1.0)` → sai số bị thu nhỏ ~7 lần, trim không bao giờ hội tụ; (5) `test_mecanum_8_directions.py`
+chạy trong container Pi không có `wheel_pid.json` → ghi đè PID mặc định 1.0/0.1/0.3 giữa mỗi hướng.
+**Test:** quét vòng kín 11 cấu hình × 20/35/55 RPM × tiến/lùi (đo encoder ESP32 16 Hz + PWM STM32):
+chọn Kp 0.5 / Ki 2.0 / trim 0 → sai số ≤ 1.9 %, lệch giữa bánh ≤ 0.6 %, PWM σ ≤ 3.7 ở mọi điểm.
+Kiểm chứng `test_mecanum_8_directions.py --rpm 60 --seconds 20 --pause 5` (chạy trên laptop):
+**0 bất thường / 32 phép đo OK**, RPM 59.6–61.6, σ ±1.3–4.3 (trước ±10–24), quãng đường 4 bánh lệch
+≤ 1.6 % mọi hướng (trước tới 12.4 %), bánh đứng ở đường chéo 0 xung. `pytest test/` 239 passed.
+**Kết quả:** ĐẠT trên robot kê bánh. Giới hạn tốc độ không đổi (motor 72 RPM > trần 60 RPM).
+**Tiếp theo:** mở `app.py` (controller tự đẩy `wheel_pid.json` khi khởi động) và thử trên sàn: đi thẳng
+2 m, trượt ngang, Nav2 — kiểm tra độ thẳng/odometry khi có tải.
+**Rủi ro / chưa làm:** đo khi bánh không tải; trên sàn có ma sát, nên kiểm lại. Muốn chạy test 8 hướng,
+chạy trên laptop (không trong container) để dùng đúng PID.
+
+## 2026-11-14 02:30 · Claude
+**Phase:** 0 — kiểm tra 4 bánh 8 hướng sau khi đấu lại dây A/B encoder FR
+**Đổi:** `scripts/8dir_report_2026-11-14.json` (mới, báo cáo). Không sửa code. RViz 3D mở bằng
+node tạm (robot_state_publisher + `/joint_states` từ encoder ESP32 / CPR), Fixed Frame `base_footprint`.
+**Vì sao:** người dùng sửa dây encoder FR (trước đó FR đo 0 RPM) và cần số liệu calibration.
+**Test:** `scripts/test_mecanum_8_directions.py --seconds 20 --pause 5` trong container Pi, robot kê bánh,
+app tắt. Quãng đường = |encoderΔ| / CPR(1048.4/1076.1/1096/1048) · 2π·0.040 m (cửa sổ 19 s/hướng):
+forward 4.08/3.97/3.75/3.78 m; reverse 3.77/3.78/**4.46**/3.87; left 3.93/4.00/3.85/3.90;
+right 3.97/3.84/**4.50**/3.83; forward_left FR/RL 3.96/3.98; reverse_right FR/RL 3.96/**4.43**;
+forward_right FL/RR 3.95/3.89; reverse_left FL/RR 3.87/3.92. Bánh đứng (đường chéo) 0 xung.
+Polarity 4 bánh nhất quán 6/6.
+**Kết quả:** FR **đã hoạt động** (+17008 xung tiến). 3 bánh FL/FR/RR lệch nhau ≤ ±5 %.
+**RL quay lùi đi xa hơn 15.6 %** so với khi quay tiến (4.46 vs 3.86 m) — chỉ RL, cả 3 hướng có RL lùi.
+Mọi bánh bão hoà PWM 255 ở ~48–50 RPM (thấp hơn lệnh 60 RPM) nên test đo tốc độ tối đa vòng hở,
+không đo PID. 18 cờ "unstable/under-speed" của script đến từ RPM STM32 (telemetry 2 Hz, nhiễu);
+encoder ESP32 đều nhất quán. `trim_suggestion` của script (FR +20) dựa trên RPM STM32 nhiễu → chưa áp dụng.
+**Tiếp theo:** test lại ở 40 RPM (dưới mức bão hoà) để đánh giá PID cân bánh; kiểm tra cơ khí/motor RL.
+**Rủi ro / chưa làm:** chưa ghi trim/tham số nào.
+
+## 2026-11-14 02:00 · Claude
+**Phase:** 2 — dọn 12 test lỗi thời + sửa lỗi khởi động/thoát thấy trong log `app.py`
+**Đổi:** `src/mecanum_robot/test/test_gamepad.py` · `test_control_logic.py` · `test_kinematics.py` ·
+`test_tf_tree.py` (chỉ sửa kỳ vọng) · `src/mecanum_robot/test/test_app_probes.py` (mới, 4 test) ·
+`src/mecanum_robot/mecanum_robot/app.py` (probe retry khi timeout; dừng QThread khi Ctrl+C) ·
+`src/mecanum_robot/mecanum_robot/dashboard.py` (`stop_background_threads`) ·
+`src/mecanum_robot/mecanum_robot/labview_tcp_sender.py` (không shutdown 2 lần) · `docs/STATUS.md` · `AGENTS.md`.
+**Vì sao:** người dùng thử tay cầm trên robot (log 2026-11-14 00:50) — hành vi đúng, nên 12 test FAIL
+từ baseline là test lỗi thời: (1) dấu trục ngang: DS4 Linux X tăng sang PHẢI, `LX=+1` → `vy=−0.22`
+(trượt phải) — test cũ giả định ngược và tự mâu thuẫn; (2) cần trái là vectơ 360° kẹp trong vòng tròn
+đơn vị → góc đầy cho `0.22·√0.5` mỗi trục; (3) `gamepad.yaml enabled: false`, dashboard bật khi chọn
+MANUAL; (4) đi chéo tiến-phải: FL/RR quay, FR/RL đứng (log `60/-2.9/-2.9/60`); (5) xoay nhân
+`YAW_KINEMATIC_SCALE`; (6) URDF giữ `<wheel>_wheel_link` + joint continuous vì controller phát
+`/joint_states` cho chúng — kế hoạch `*_wheel_zero_link` chưa từng áp dụng.
+Log còn cho thấy: mỗi lần mở app gateway Pi bị khởi động lại ("Khôi phục gateway Pi một lần") do
+`pi_hardware_status_visible`/`pi_stm32_command_subscriber_visible` coi `TimeoutExpired` là thất bại
+cuối cùng (bỏ các lần thử còn lại); Ctrl+C sinh traceback `rcl_shutdown already called` và
+`QThread: Destroyed while thread is still running` → `Aborted`.
+**Test:** `pytest test/` → **239 passed, 0 failed** (trước: 223 passed, 12 failed).
+`test_app_probes.py` FAIL 3/4 khi tạm bỏ bản sửa app.py, PASS 4/4 khi có. `colcon build` PASS.
+**Kết quả:** ĐẠT phần test/code; chưa chạy lại `app.py` để thấy hết dòng "Khôi phục gateway".
+**Tiếp theo:** người dùng mở `app.py` xác nhận không còn khởi động lại gateway; Ctrl+C thoát sạch.
+**Rủi ro / chưa làm:** **bánh FR luôn đo 0 RPM** trong log (`STM32 measured RPM FL/FR/RL/RR=
+44.7/0.0/41.6/44.7` dù PWM FR ±200) — encoder hoặc motor FR; cần kiểm tra phần cứng, không sửa bằng code.
+
+## 2026-11-14 01:20 · Claude
+**Phase:** 3 — Claude tự hiệu chuẩn camera↔LiDAR bằng số đo thật; bỏ nút hiệu chuẩn khỏi dashboard
+**Đổi:** `src/mecanum_robot/config/camera_intrinsics.yaml`, `camera_lidar_extrinsics.yaml` (giá trị mới) ·
+`~/.config/mecanum_robot/camera_{intrinsics,lidar_extrinsics}.yaml` (bản đang dùng, ngoài repo) ·
+`src/mecanum_robot/mecanum_robot/dashboard.py` (xoá nhóm "Hiệu chuẩn camera↔LiDAR": nút Chụp/Giải/
+Làm lại, thanh trượt Δz/Δpitch, Lưu tinh chỉnh và các handler; giữ checkbox overlay) ·
+`src/mecanum_robot/mecanum_robot/camera_lidar_autocal.py` (chú thích YAML extrinsic) ·
+`docs/DECISIONS.md` (ADR-014) · `docs/STATUS.md` · `docs/PLAN_CAMERA_LIDAR_AI.md` · `README.md` · `AGENTS.md`.
+**Vì sao:** người dùng không muốn tự thao tác; cung cấp số đo: tấm xốp trắng cách ống kính
+**28 cm**, mép sau camera cách LiDAR **3 cm**, camera **thẳng hàng** trước LiDAR (lệch ngang 0),
+robot kê bánh (không cho tự lùi).
+**Test / đo:**
+- `/scan_full` tấm xốp: khớp đường mặt `x = 0.3538 − 0.0699·y` (77 điểm, RMS 0.8 mm, chéo −4.0°)
+  → **tx = 0.3538 − 0.28 = 0.0738 m** (ống kính trước tâm quét; CAD cũ 0.052). Kiểm chéo với "3 cm":
+  thân C1 ~5.6 cm → mép trước cách tâm ~2.8 cm + 3 cm + dày camera ≈ 7.3 cm.
+- Ảnh tấm xốp phủ kín khung (ở 28 cm chỉ thấy ~26 cm ngang) → không có mép dọc nên không cho f/yaw.
+  f/yaw lấy từ mẫu thật thùng carton cùng phiên (robot kê bánh, không đổi vị trí): LiDAR mép
+  L(0.7965, +0.3594) R(0.8452, −0.2071), ảnh u = 114…590 px; với ty = 0 đo được →
+  **f = 627.3 px (HFOV 54.1°), yaw = +8.26° (camera xoay sang trái)**.
+- Overlay bằng code production: thùng carton — dải chấm phủ đúng mặt thùng, gap đúng mép trái;
+  tấm xốp — 86 điểm trên tấm; `CameraLidarFusionWorker` chạy offscreen → `FUSION_OK`, 86 điểm.
+- `pytest test/` → 223 passed, 12 failed (giống baseline `7eb78be`); `colcon build` PASS.
+**Kết quả:** ĐẠT hiệu chuẩn ngang (x, y, yaw, f) từ số đo; extrinsic `xyz=[0.1766, 0, 0.1801]`,
+`rpy=[0, 0, 0.14415]`. Dashboard không còn nút hiệu chuẩn.
+**Tiếp theo:** người dùng mở lại `app.py`, bật “Hiển thị điểm LiDAR lên ảnh”, nhìn vật ở 0.5–2 m.
+**Rủi ro / chưa làm:** 1 mẫu ngang nên không có phần dư tự kiểm (đúng nếu ty = 0 như người dùng
+đo); z (= độ cao mặt quét) và pitch = 0 vẫn là giả định — LiDAR 2D không đo được; méo ống kính
+chưa mô hình hoá. Yaw 8.3° là lớn — nếu camera bị chỉnh lại góc thì phải hiệu chuẩn lại (CLI).
+
+## 2026-11-14 00:40 · Claude
+**Phase:** 3 — hiệu chuẩn camera↔LiDAR không checkerboard, nhiều tư thế, ngay trong dashboard
+**Đổi:** `src/mecanum_robot/mecanum_robot/camera_lidar_autocal.py` (mới) ·
+`src/mecanum_robot/test/test_camera_lidar_autocal.py` (mới, 16 test) ·
+`src/mecanum_robot/mecanum_robot/dashboard.py` (nhóm "Hiệu chuẩn camera↔LiDAR": Chụp tư thế n/3,
+Giải & lưu, Làm lại, thanh trượt Δz/Δpitch, Lưu tinh chỉnh; bỏ nút "Lưu ảnh calibration";
+overlay dựng `optical←laser` từ YAML extrinsic + TF `base_link←laser`) ·
+`src/mecanum_robot/mecanum_robot/ros_bridge.py` (`laser_in_base_matrix`) ·
+`src/mecanum_robot/mecanum_robot/app.py` (`MECANUM_CAMERA_TF` đọc file người dùng trước) ·
+`scripts/calibrate_camera_lidar.py` (viết lại thành CLI mỏng, nhiều `--pose`) ·
+`src/mecanum_robot/scripts/calibrate_camera_intrinsics.py` (**xoá** — nguồn duy nhất ép ≥25 ảnh) ·
+`docs/DECISIONS.md` (ADR-013) · `docs/STATUS.md` · `docs/PLAN_CAMERA_LIDAR_AI.md` · `README.md`.
+**Vì sao:** người dùng thấy chụp ≥25 ảnh checkerboard bất tiện; cách 1 tư thế (ADR-011) chạy tay
+bằng CLI và về toán học **không tách được lệch ngang `ty` với `yaw`** (cùng một độ sâu) — giải
+thích kết quả "camera lệch trái 9.5 cm" bị nghi ngờ ở entry 2026-11-12.
+**Test:**
+- `pytest test/test_camera_lidar_autocal.py` → 16 passed (cảnh tổng hợp: 3 tư thế khôi phục f, ty,
+  yaw; nhiễu 1 px; 1 tư thế giữ ty cũ; 2 tư thế cùng độ sâu không ước lượng ty; dữ liệu lệch bị
+  từ chối và ghi `calibration_valid: false`; mép LiDAR dưới 1 bước tia ≤4 mm; vật chạm mép ảnh bị
+  từ chối; file ghi ra đọc lại được bằng `load_calibration/load_extrinsic` của fusion).
+- Toàn bộ `pytest test/` → 223 passed, 12 failed; **12 lỗi giống hệt baseline `7eb78be`**
+  (gamepad/kinematics/tf_tree, không liên quan), không có hồi quy.
+- `colcon build --symlink-install --packages-select mecanum_robot` → PASS.
+- GUI offscreen (Qt `offscreen`, stub ROS/camera): 3 lần Chụp → ĐẠT (f=680 px, RMS 1.5 px) →
+  tự bật overlay → thanh trượt cập nhật `vertical_offset` → Lưu tinh chỉnh ghi z/pitch đúng.
+- Dữ liệu thật (snapshot ustreamer + `/scan_full`, thùng carton 0.815 m): nhận đúng mép
+  u=114…590 px dù tường sáng phía sau; overlay nằm trọn trên mặt thùng. Chưa chụp đủ 3 tư thế thật.
+**Kết quả:** ĐẠT phần code/test/GUI; CHƯA nghiệm thu 3 tư thế trên robot thật bằng người dùng.
+**Tiếp theo:** người dùng mở `app.py` → nhóm "Hiệu chuẩn camera↔LiDAR" → chụp 3 tư thế
+(~0.6 / 0.9 / 1.3 m) → Giải & lưu → kéo Δz/Δpitch cho chấm nằm trên mặt vật → Lưu tinh chỉnh.
+**Rủi ro / chưa làm:** méo ống kính chưa mô hình hoá (sai số rìa ảnh vài px); `cx` cố định ở tâm
+(bị `yaw` hấp thụ, tương đương cho overlay ngang); z/pitch không quan sát được bằng LiDAR 2D nên
+vẫn là tinh chỉnh bằng mắt. File cũ trong `src/mecanum_robot/config/` giữ làm mặc định; hiệu
+chuẩn mới ghi ở `~/.config/mecanum_robot/` và được ưu tiên.
+
+## 2026-11-14 00:15 · Claude
+**Phase:** 0/2 — sửa ESP32/STM32/IMU/LiDAR OFFLINE trên dashboard sau khi flash lại thẻ nhớ Pi
+**Đổi:** `pi/run_gateway.sh` (thêm lại `-e ROS_DISCOVERY_SERVER`) · `pi/compose.yaml` ·
+`tools/fastdds/pi.xml`, `tools/fastdds/laptop.xml` (bỏ `initialPeersList`, về bản trước WIP) ·
+`docs/DECISIONS.md` (ADR-012) · `tools/TUNNEL.md` · `docs/CLAIMS.md`.
+**Vì sao:** migration Discovery Server → `initialPeers` của OpenCode (claim hết hạn 2026-11-13
+01:45) bỏ dở: Pi đã bỏ `ROS_DISCOVERY_SERVER` nhưng `app.py` laptop vẫn là client của server
+`10.200.0.1:11812` → hai bên không thấy nhau. Thêm nữa `initialPeers` không cổng chỉ dò
+participant 0–3 (`maxInitialPeersRange`=4) nên `hardware_bridge`/`mit_control_server` không bao giờ
+lộ ra. Lý do ban đầu của migration ("topic list rỗng") là do CLI thiếu `ROS_SUPER_CLIENT=TRUE`.
+**Test:** sau khi tạo lại container trên Pi, từ laptop với env của app
+(`ROS_DISCOVERY_SERVER=10.200.0.1:11812 ROS_SUPER_CLIENT=TRUE` + `laptop.xml`):
+`ros2 topic list` thấy `/robot/bridge/{esp32,stm32}/{rx,tx}`, `/robot/hardware/status`,
+`/scan_full`, `/imu/data_raw`; `ros2 topic hz /scan_full` = 10.04 Hz, `/imu/data_raw` = 24.5 Hz;
+`/robot/bridge/stm32/tx` Subscription count = 1; `/robot/hardware/status`:
+`esp32_connected: true (921600)`, `stm32_connected: true`, `lidar_age_s 0.09`, không lỗi.
+**Kết quả:** ĐẠT đường DDS; người dùng cần mở lại `app.py` để dashboard nhận lại.
+**Tiếp theo:** mở `app.py`, kiểm tra 4 đèn ESP32/STM32/IMU/LiDAR ONLINE.
+**Rủi ro / chưa làm:** Pi vừa flash lại thẻ (2026-11-13): đã cài lại Docker, image, tunnel phía Pi,
+ustreamer, timesyncd→laptop, CPU performance — xem `tools/TUNNEL.md` mục khôi phục.
+
 ## 2026-11-12 23:17 · OpenCode
 **Phase:** 3 — hiệu chuẩn camera↔LiDAR bằng chính LiDAR, bỏ quy trình 25 ảnh checkerboard.
 **Đổi:** `scripts/calibrate_camera_lidar.py` (mới),

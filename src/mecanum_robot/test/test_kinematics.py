@@ -3,6 +3,7 @@ import math
 import pytest
 
 from mecanum_robot.kinematics import (
+    YAW_KINEMATIC_SCALE,
     angle_pwm_to_twist,
     body_to_wheel_mps,
     body_to_wheel_rpm,
@@ -32,8 +33,10 @@ def test_right_translation_matches_mechanical_signs():
 
 
 def test_rotation_uses_half_length_plus_half_width():
+    # (L + W) / 2, times the measured on-floor yaw correction factor.
+    k = 0.27 * YAW_KINEMATIC_SCALE
     values = body_to_wheel_mps(0, 0, 1, 0.24, 0.30)
-    assert values == pytest.approx([-0.27, 0.27, -0.27, 0.27])
+    assert values == pytest.approx([-k, k, -k, k])
 
 
 def test_inverse_kinematics_limits_all_wheels_to_60_rpm():

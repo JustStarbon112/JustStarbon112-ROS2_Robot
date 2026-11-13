@@ -67,6 +67,10 @@ def test_camera_frames_only_exist_when_camera_tf_is_enabled():
 
 
 def test_one_frame_per_component():
+    # Each wheel keeps ONE moving frame (<wheel>_wheel_link): laptop_controller
+    # publishes /joint_states for <wheel>_wheel_joint so RViz spins the wheels.
+    # (A 2026-10 plan to replace it with fixed *_wheel_zero_link frames was
+    # never applied to the URDF and would break that joint_states display.)
     _root, links, _joints = _links_and_joints()
     expected = {
         "base_footprint",
@@ -76,7 +80,7 @@ def test_one_frame_per_component():
         "imu_link",
     }
     for wheel in WHEELS:
-        expected.add(f"{wheel}_wheel_zero_link")
+        expected.add(f"{wheel}_wheel_link")
     assert set(links) == expected
 
 
@@ -85,28 +89,28 @@ def test_middle_frames_are_gone():
     _root, links, joints = _links_and_joints()
     assert "lidar_visual_link" not in links
     for wheel in WHEELS:
-        assert f"{wheel}_wheel_link" not in links
-        assert f"{wheel}_wheel_joint" not in joints
+        assert f"{wheel}_wheel_zero_link" not in links
+        assert f"{wheel}_wheel_zero_joint" not in joints
+        joint = joints[f"{wheel}_wheel_joint"]
+        assert joint.get("type") == "continuous"
+        assert joint.find("parent").get("link") == "base_link"
+        assert joint.find("child").get("link") == f"{wheel}_wheel_link"
 
 
-def test_wheel_zero_markers_sit_at_the_bottom_of_the_wheel():
+def test_wheel_frames_sit_on_the_axle_with_a_zero_marker():
     root, _links, joints = _links_and_joints()
     for wheel in WHEELS:
-        joint = joints[f"{wheel}_wheel_zero_joint"]
-        assert joint.get("type") == "fixed"
-        assert joint.find("parent").get("link") == "base_link"
+        joint = joints[f"{wheel}_wheel_joint"]
         xyz = [float(v) for v in joint.find("origin").get("xyz").split()]
-        # The axle sits at z = -25 mm and the tyre radius is 38.8 mm, so the
-        # contact patch is at -63.8 mm.
-        assert xyz[2] == pytest.approx(-0.0638)
-        rpy = [float(v) for v in joint.find("origin").get("rpy").split()]
-        assert rpy == pytest.approx([0.0, 0.0, 0.0])
-        link = root.find(f"link[@name='{wheel}_wheel_zero_link']")
-        # The black axle pin marker (the wheel body itself is an RViz marker,
-        # because a rotating link would add a second TF frame).
+        # base_footprint is 65 mm above the ground and the wheel radius is
+        # 40 mm, so the axle centre is z = -25 mm in base_link.
+        assert xyz[2] == pytest.approx(-0.025)
+        assert [float(v) for v in joint.find("axis").get("xyz").split()] == pytest.approx([0.0, 1.0, 0.0])
+        link = root.find(f"link[@name='{wheel}_wheel_link']")
+        # Black axle marker centred on the moving wheel frame shows rotation.
         marker = link.find(f"visual[@name='{wheel}_wheel_zero_marker']")
         assert marker.find("material").get("name") == "lidar_dark"
-        assert float(marker.find("origin").get("xyz").split()[2]) == pytest.approx(0.0388)
+        assert [float(v) for v in marker.find("origin").get("xyz").split()] == pytest.approx([0.0, 0.0, 0.0])
 
 
 def test_component_frames_sit_on_the_bottom_of_their_component():

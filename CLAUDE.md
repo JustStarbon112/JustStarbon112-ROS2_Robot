@@ -45,6 +45,7 @@ không thấy topic của Pi:
 ```bash
 export ROS_DOMAIN_ID=17 ROS_LOCALHOST_ONLY=0
 export ROS_DISCOVERY_SERVER=10.200.0.1:11812
+export ROS_SUPER_CLIENT=TRUE   # thiếu biến này thì `ros2 topic list` rỗng (ADR-012)
 export FASTRTPS_DEFAULT_PROFILES_FILE="$PWD/tools/fastdds/laptop.xml"
 ```
 

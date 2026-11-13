@@ -1,16 +1,20 @@
 # TRẠNG THÁI HIỆN TẠI
 
-> Cập nhật: **2026-11-12 23:17 · OpenCode**
-> Phase: **3 — đã hiệu chuẩn camera↔LiDAR (sơ bộ) và bật overlay; chờ nghiệm thu trên robot**
+> Cập nhật: **2026-11-14 03:25 · Claude**
+> Phase: **3 — đã hiệu chuẩn camera↔LiDAR bằng số đo thật (ADR-014); chờ người dùng nhìn overlay trên app**
+>
+> Sự kiện 2026-11-13: thẻ nhớ Pi hỏng, đã flash lại (Raspberry Pi OS Bookworm). Đã khôi phục toàn bộ
+> phía Pi (IP .67, tunnel, Docker + image ROS Humble, gateway, camera, đồng bộ giờ) — xem
+> `tools/TUNNEL.md` mục "Khôi phục Pi sau khi flash lại thẻ nhớ".
 
 ## 1. Trạng thái các phase
 
 | Phase | Nội dung | Trạng thái |
 |---|---|---|
-| 0 | Camera, LiDAR, đồng bộ giờ | 🟢 Camera MJPEG 640×480 qua HTTP (snapshot 68 KB), `/scan_full` 10 Hz, `/imu/data_raw` 25 Hz; giờ Pi đã đồng bộ |
+| 0 | Camera, LiDAR, đồng bộ giờ | 🟢 (đo lại 2026-11-14 sau flash thẻ) camera snapshot 34–42 KB, `/scan_full` 10.04 Hz, `/imu/data_raw` 24.5 Hz, ESP32 921600 + STM32 connected; Pi lấy giờ từ laptop `NTP=10.200.0.1` |
 | 1 | Video HTTP trong dashboard, tách khỏi DDS/tunnel | 🟢 `mecanum-media.service` (ustreamer) chạy trên Pi; 8.6 fps / 4.6 Mbps trong 38 s |
-| 2 | Tối ưu control plane | ⬜ Chưa (P0 DDS `initialPeers` đang chờ) |
-| 3 | Camera + LiDAR geometric overlay | 🟢 Intrinsics/extrinsics thật đã sinh từ LiDAR, `calibration_valid: true`, overlay bật; chờ nghiệm thu bằng mắt trên app |
+| 2 | Tối ưu control plane | 🟡 DDS: **giữ Discovery Server** (ADR-012), migration `initialPeers` đã huỷ; các tối ưu khác chưa làm |
+| 3 | Camera + LiDAR geometric overlay | 🟢 Đã hiệu chuẩn (ADR-014): f = 627.3 px (HFOV 54.1°), camera `xyz=[0.1766, 0, 0.1801]`, yaw +8.26°; overlay khớp thùng carton và tấm xốp trên ảnh thật; dashboard không còn nút hiệu chuẩn |
 | 4–5 | AI ngôn ngữ, semantic map/VLM | ⬜ Chưa làm |
 
 ## 2. Thay đổi fusion hiện có
@@ -20,13 +24,15 @@
   Không mở HTTP stream thứ hai.
 - DashboardRosNode giữ tối đa 5 snapshot `/scan/local`; ROS callback chỉ sao chép metadata/ranges.
 - `camera_lidar_fusion.py` lọc ranges sai, chuyển polar→Cartesian, chọn scan midpoint gần
-  giờ nhận frame, lấy `laser → camera_optical_frame` qua TF2, áp dụng intrinsics/distortion
-  OpenCV rồi vẽ overlay.
+  giờ nhận frame, áp dụng intrinsics/distortion OpenCV rồi vẽ overlay. Từ 2026-11-14 ma trận
+  `optical←laser` dựng từ YAML extrinsic (+ offset thanh trượt) ∘ TF `base_link←laser`
+  (`camera_lidar_autocal.optical_from_laser`), không cần `MECANUM_CAMERA_TF`/restart.
 - Checkbox overlay mặc định tắt. Khi bật mà thiếu dữ liệu/calibration, camera gốc vẫn hiển thị
   và trạng thái báo `WAITING_CALIBRATION`, `WAITING_LIDAR_OR_TIME` hoặc lỗi tương ứng.
-- Nút “Lưu ảnh calibration” lưu frame của worker đang chạy vào `~/mecanum_camera_calibration/`
-  (vẫn hữu ích khi muốn kiểm tra ảnh thô); quy trình chính thức hiện là
-  `scripts/calibrate_camera_lidar.py`, **không cần** 25 ảnh checkerboard nữa.
+- Dashboard **không có nút hiệu chuẩn** (ADR-014): checkerboard ≥25 ảnh đã xoá; nhóm chụp 3 tư thế
+  của ADR-013 cũng đã gỡ theo yêu cầu người dùng. Hiệu chuẩn nằm ở
+  `~/.config/mecanum_robot/camera_{intrinsics,lidar_extrinsics}.yaml` (ưu tiên) và bản sao mặc định
+  trong `config/`; hiệu chuẩn lại bằng `scripts/calibrate_camera_lidar.py`.
 - Cấu hình mặc định trong `config/camera_lidar_fusion.yaml`; từ 2026-11-12 hai file calibration
   đã `calibration_valid: true` (số đo thật, xem mục 3b) và overlay được bật. Vẫn không dùng
   intrinsic zero hay extrinsic giả: nếu YAML không hợp lệ, fusion báo `WAITING_CALIBRATION`.
@@ -82,19 +88,49 @@ vị trí camera.
 
 
 
+## 3c. Hiệu chuẩn 3 tư thế (2026-11-14, ADR-013)
+
+- Tham số giải: `f`, `yaw`, `ty` (khi các tư thế chênh độ sâu ≥ 25 cm); `cx` = tâm ảnh (trùng tác
+  dụng với `yaw`). Hợp lệ khi RMS ≤ 3 px, max ≤ 8 px, HFOV 30–120°.
+- Phát hiện: phép giải 1 tư thế của 2026-11-12 không tách được `ty` với `yaw` → giá trị
+  `ty = +0.095 m` trong YAML mặc định **chưa đáng tin**; hiệu chuẩn 3 tư thế sẽ thay nó.
+- Kiểm chứng: 16 test tổng hợp PASS; GUI offscreen PASS; dữ liệu thật (thùng 0.815 m) nhận đúng
+  mép u=114…590 px, overlay nằm trên mặt thùng (1 tư thế, f=645 px — chưa tự kiểm được).
+
+## 3d. Hiệu chuẩn bằng số đo thật (2026-11-14 01:20, ADR-014)
+
+| Đại lượng | Giá trị | Nguồn |
+|---|---|---|
+| Vị trí dọc ống kính | `tx = 0.0738 m` trước tâm quét | LiDAR đo tấm xốp 0.3538 m − 28 cm (người dùng đo) |
+| Lệch ngang | `ty = 0` | người dùng: camera thẳng hàng trước LiDAR |
+| Tiêu cự | `f = 627.3 px`, HFOV 54.1° | mẫu thùng carton 0.815 m, mép ảnh u 114…590 |
+| Yaw camera | `+8.26°` (xoay sang trái) | cùng mẫu |
+| z / pitch | `0.1801 m` (= mặt quét) / `0` | giả định — LiDAR 2D không đo được |
+
+Kiểm chứng: overlay production trên thùng carton và tấm xốp đều nằm trên mặt vật;
+`CameraLidarFusionWorker` → `FUSION_OK`, 86 điểm. Chưa có phần dư tự kiểm (1 mẫu ngang).
+
 ## 4. Việc còn thiếu để nghiệm thu fusion
 
-1. Chạy `app.py` với `MECANUM_CAMERA_TF=1`, bật checkbox overlay và so vật thật ở 0.5 / 1.0 /
-   2.0 m. Nếu lệch **dọc**: chỉnh `z` trong `camera_lidar_extrinsics.yaml` theo bước 2–3 cm.
-   Nếu lệch **ngang**: chạy lại `scripts/calibrate_camera_lidar.py` với `--u-left/--u-right/
-   --u-center` đo lại trên ảnh mới.
-2. Đo `cx/cy` và méo ống kính nếu cần độ chính xác >5 px ở rìa ảnh (hiện đặt 0).
-3. Đo chênh cao tâm quét LiDAR ↔ tâm thấu kính bằng thước/thước kẹp để thay `z` bằng số đo thật.
-4. `colcon build --symlink-install --packages-select mecanum_robot` **đã PASS** (2026-11-12,
-   1.11 s) và Xacro sinh đúng `rpy="-1.57079632679 0 -1.57079632679"`; còn lại xác nhận TF
-   `laser → camera_optical_frame` trên runtime bằng `ros2 run tf2_ros tf2_echo`.
-5. Timestamp HTTP là lúc laptop nhận frame, không phải thời điểm phơi sáng; khi robot chạy, phép
-   ghép thời gian chỉ gần đúng.
+1. **Người dùng:** mở lại `python3 app.py`, bật “Hiển thị điểm LiDAR lên ảnh”, đặt vật ở 0.5–2 m:
+   chấm LiDAR phải nằm trên mặt vật. Lệch dọc → báo để chỉnh `z`/`pitch` trong YAML.
+2. Nghiệm thu bằng mắt ở 0.5 / 1.0 / 2.0 m: lệch < 40 px so với biên vật (ADR-011 ngưỡng cũ vẫn dùng).
+3. Méo ống kính chưa mô hình hoá; chỉ làm nếu cần < 2 px ở rìa ảnh.
+4. Timestamp HTTP là lúc laptop nhận frame, không phải thời điểm phơi sáng; khi robot chạy, phép
+   ghép thời gian chỉ gần đúng — hiệu chuẩn phải làm khi xe đứng yên.
+
+## 4b. Test
+
+- `pytest test/` → **239 passed, 0 failed** (2026-11-14 02:00). 12 test lỗi thời (gamepad,
+  kinematics, control_logic, tf_tree) đã cập nhật theo hành vi người dùng kiểm chứng trên robot.
+
+## 4c. Bánh xe — hiệu chuẩn PID 2026-11-14 03:25 (ADR-015)
+
+- FR hoạt động (đấu lại dây A/B). Motor cả 4 bánh ~72 RPM ở PWM 255 vòng hở.
+- PID mới Kp 0.5 / Ki 2.0 / trim 0: test 8 hướng 60 RPM 20 s/hướng → 0 bất thường, RPM 59.6–61.6,
+  dao động ±1.3–4.3 RPM, quãng đường 4 bánh lệch ≤ 1.6 % (`scripts/8dir_report_2026-11-14_tuned.json`).
+  Bất đối xứng chiều của RL được khâu I bù hết.
+- Chưa kiểm trên sàn có tải.
 
 ## 5. Bất biến được giữ
 

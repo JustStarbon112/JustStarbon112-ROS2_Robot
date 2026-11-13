@@ -296,24 +296,24 @@ CHƯA NGHIỆM THU tới khi intrinsic/extrinsic đo thật và static test ch�
    scan theo midpoint xấp xỉ và ngưỡng timestamp cấu hình. Camera HTTP không có capture timestamp,
    nên delta thể hiện thời điểm nhận frame so với scan, không chứng minh đồng bộ phần cứng.
 3. Checkbox dashboard mặc định tắt. Module `camera_lidar_fusion.py` lọc range, dùng góc và
-   frame từ `/scan/local` nguyên trạng, chuyển sang Cartesian, tra `laser` →
-   `camera_optical_frame` qua TF2, áp dụng distortion + K bằng OpenCV, rồi vẽ điểm lên bản sao
-   của ảnh gốc.
-4. Thu ảnh hiệu chuẩn từ nút “Lưu ảnh calibration” trên cùng worker HTTP. Cần ≥25 ảnh checkerboard
-   hợp lệ, resolution đồng nhất, nhiều vị trí và độ nghiêng. Chạy:
+   frame từ `/scan/local` nguyên trạng, chuyển sang Cartesian, biến đổi `laser →
+   camera_optical_frame` bằng pose camera trong YAML extrinsic ∘ TF `base_link←laser`
+   (`camera_lidar_autocal.optical_from_laser`, ADR-013), áp dụng distortion + K bằng OpenCV,
+   rồi vẽ điểm lên bản sao của ảnh gốc.
+4. **Hiệu chuẩn không checkerboard, không thao tác trong app (ADR-013/014):** đã đo 2026-11-14 —
+   `tx` từ LiDAR + khoảng cách ống kính→tấm xốp 28 cm, `ty = 0` (camera thẳng hàng LiDAR), `f`/`yaw`
+   từ mẫu vật phẳng thật có 2 mép trong ảnh. Kết quả ở `~/.config/mecanum_robot/` và
+   `config/camera_*.yaml`. Hiệu chuẩn lại khi camera bị chỉnh (robot đứng yên, vật phẳng 0.6–1.5 m,
+   cả hai mép vật nằm trong ảnh):
 
 ```bash
-python3 src/mecanum_robot/scripts/calibrate_camera_intrinsics.py \
-  ~/mecanum_camera_calibration src/mecanum_robot/config/camera_intrinsics.yaml \
-  --square-size-m <kích-thước-ô-mét>
+python3 scripts/calibrate_camera_lidar.py --snapshot http://<WSL Windows gateway>:8080/snapshot \
+  --tx 0.0738 --ty 0 --write          # thêm --poses 3 nếu đặt vật ở 3 khoảng cách để tự kiểm RMS
 ```
 
-5. Đo extrinsic trên robot thật. Ghi `camera_pose_base_link.xyz_m` và `rpy_rad` vào
-   `config/camera_lidar_extrinsics.yaml`; file mẫu cố ý invalid. Không chép pose lịch sử hay
-   ước lượng bằng mắt. Khi pose đã đo/kiểm tra, đặt `calibration_valid: true` và chạy
-   `MECANUM_CAMERA_TF=1 python3 app.py`. `app.py` nạp đúng pose vào launch; Xacro chỉ tạo
-   `camera_link → camera_optical_frame` khi `camera_tf:=true`. Optical axes là +X phải ảnh,
-   +Y xuống ảnh, +Z nhìn ra. Mặc định frame không tồn tại.
+5. `z`/`pitch` không quan sát được bằng LiDAR 2D; đang giả định camera ngang mặt quét, pitch 0.
+   Nếu overlay lệch dọc, sửa `xyz_m[2]`/`rpy_rad[1]` trong YAML extrinsic. `MECANUM_CAMERA_TF=1`
+   chỉ còn cần để hiện `camera_link` trong RViz (đọc file người dùng trước).
 6. Sau calibration, kiểm tra robot đứng yên với bìa phẳng ở giữa/trái/phải và 0.5/1/2 m; sau đó
    mới thử chuyển động. Do HTTP frame không có thời điểm phơi sáng và LaserScan quét theo thời gian,
    overlay khi di chuyển còn sai số chuyển động và không phải hardware-synchronized.

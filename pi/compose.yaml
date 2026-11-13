@@ -10,9 +10,10 @@ services:
     environment:
       ROS_DOMAIN_ID: "17"
       ROS_LOCALHOST_ONLY: "0"
-      # Discovery unicast qua initialPeersList trong tools/fastdds/pi.xml
-      # (xem ADR-013). Không dùng Discovery Server: nó phụ thuộc một service
-      # systemd trên laptop và từng làm DDS đứt một chiều.
+      # Discovery Server trên WSL (tools/TUNNEL.md, ADR-012). Thiếu biến này
+      # thì Pi không đăng ký với server và laptop thấy ESP32/STM32/IMU/LiDAR
+      # OFFLINE. Lệnh ros2 CLI trên laptop phải đặt ROS_SUPER_CLIENT=TRUE.
+      ROS_DISCOVERY_SERVER: "${MECANUM_DISCOVERY_SERVER:-10.200.0.1:11812}"
       FASTRTPS_DEFAULT_PROFILES_FILE: /fastdds/pi.xml
     devices:
       - /dev/robot_esp32:/dev/robot_esp32

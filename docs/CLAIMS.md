@@ -15,12 +15,16 @@
 
 | Khu vực | Agent | Bắt đầu | Hết hạn | Việc |
 |---|---|---|---|---|
-| `tools/fastdds/**`, `pi/run_gateway.sh`, `pi/compose.yaml`, `app.py`, `src/mecanum_robot/mecanum_robot/app.py`, `dashboard.py`, `docs/{CHANGELOG,STATUS,DECISIONS,CLAIMS}.md` | OpenCode | 2026-11-12 23:45 | 2026-11-13 01:45 | Bỏ Discovery Server → initialPeers; chặn 2 gateway trùng; preflight camera portproxy |
 
 ## Lịch sử claim (tuỳ chọn, giữ 20 dòng gần nhất)
 
 | Khu vực | Agent | Từ | Đến | Kết quả |
 |---|---|---|---|---|
+| `scripts/calibrate_mecanum_8_directions.py`, `wheel_pid_store.py`, `wheel_pid.json`, docs | Claude | 2026-11-14 02:55 | 2026-11-14 03:25 | Xong: PID 0.5/2.0, trim 0 (ADR-015); 8 hướng 60 RPM 0 bất thường; sửa lỗi derive_trim |
+| tests (gamepad/control_logic/kinematics/tf_tree/app_probes), `app.py`, `dashboard.py`, `labview_tcp_sender.py`, docs | Claude | 2026-11-14 01:40 | 2026-11-14 02:00 | Xong: 239 passed / 0 failed; probe không còn restart gateway khi timeout; Ctrl+C thoát sạch |
+| dashboard (bỏ UI hiệu chuẩn), `config/camera_*.yaml`, docs | Claude | 2026-11-14 01:00 | 2026-11-14 01:20 | Xong: hiệu chuẩn từ số đo người dùng + mẫu thật (ADR-014), f 627 px, tx 0.0738, yaw +8.26° |
+| `tools/fastdds/**`, `pi/{run_gateway.sh,compose.yaml}`, camera calibration (`camera_lidar_autocal.py`, dashboard, scripts), `docs/**`, README, TUNNEL, AGENTS, CLAUDE | Claude | 2026-11-14 00:20 | 2026-11-14 00:50 | Xong: DDS về Discovery Server (ADR-012, cảm biến ONLINE); hiệu chuẩn 3 tư thế (ADR-013), 16 test mới PASS |
+| `tools/fastdds/**`, `pi/run_gateway.sh`, `pi/compose.yaml`, `app.py`, … | OpenCode | 2026-11-12 23:45 | 2026-11-13 01:45 | Hết hạn, dở dang: Pi đã bỏ Discovery Server nhưng laptop chưa → mọi cảm biến OFFLINE; Claude huỷ migration 2026-11-14 |
 | `scripts/calibrate_camera_lidar.py`, `config/camera_*.yaml`, `urdf/mecanum_robot.urdf.xacro`, `test/test_tf_tree.py`, `docs/{CHANGELOG,STATUS,DECISIONS,CLAIMS}.md` | OpenCode | 2026-11-12 22:10 | 2026-11-12 23:17 | Xong — hiệu chuẩn sơ bộ `f=673 px`, extrinsic `[0.1548, 0.0950, 0.1801]`, sửa bug optical 180°, overlay khớp |
 | `AGENTS.md`, `docs/**`, `tools/docs_check.sh`, `COORDINATION.md`, `.gitignore` | OpenCode | 2026-11-10 14:55 | 2026-11-10 15:08 | Xong — bộ tài liệu phối hợp đã tạo, `docs_check.sh` PASS |
 | `docs/**` (chẩn đoán camera + STATUS) | OpenCode | 2026-11-10 15:30 | 2026-11-10 16:10 | Xong — thêm `docs/CAMERA_DIAGNOSIS.md`, viết lại STATUS, cập nhật CHANGELOG |

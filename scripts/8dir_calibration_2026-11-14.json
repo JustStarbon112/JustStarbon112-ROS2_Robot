@@ -1,0 +1,825 @@
+{
+  "created_utc": "2026-11-13T18:52:16.129092+00:00",
+  "wheel_order": [
+    "FL",
+    "FR",
+    "RL",
+    "RR"
+  ],
+  "configuration": {
+    "max_pwm": 255,
+    "calibration_pwm": 180,
+    "seconds_per_direction": 20.0,
+    "pause_seconds_between_directions": 5.0,
+    "verification_rpm": 35.0
+  },
+  "phases": {
+    "max_pwm_diagnostic": [
+      {
+        "direction": "forward",
+        "command_signs_FL_FR_RL_RR": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          74.61,
+          69.95,
+          71.43,
+          71.99
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          255.0,
+          255.0,
+          255.0,
+          255.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          26117,
+          25001,
+          26121,
+          25057
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          6.26089,
+          5.83908,
+          5.98989,
+          6.00908
+        ],
+        "measurement_duration_s": 20.262,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.30899,
+          0.28817,
+          0.29562,
+          0.29656
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "reverse",
+        "command_signs_FL_FR_RL_RR": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          -255,
+          -255,
+          -255,
+          -255
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          72.1,
+          72.49,
+          66.85,
+          73.28
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          -255.0,
+          -255.0,
+          -255.0,
+          -255.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          -25165,
+          -25990,
+          -24465,
+          -25587
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          6.03267,
+          6.07007,
+          5.61015,
+          6.13618
+        ],
+        "measurement_duration_s": 20.263,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.29772,
+          0.29957,
+          0.27687,
+          0.30283
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "left",
+        "command_signs_FL_FR_RL_RR": [
+          -1,
+          1,
+          1,
+          -1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          -255,
+          255,
+          255,
+          -255
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          72.07,
+          70.09,
+          72.18,
+          73.26
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          -255.0,
+          255.0,
+          255.0,
+          -255.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          -25224,
+          25073,
+          26327,
+          -25553
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          6.04682,
+          5.8559,
+          6.03713,
+          6.12802
+        ],
+        "measurement_duration_s": 20.262,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.29843,
+          0.28901,
+          0.29796,
+          0.30244
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "right",
+        "command_signs_FL_FR_RL_RR": [
+          1,
+          -1,
+          -1,
+          1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          255,
+          -255,
+          -255,
+          255
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          58.73,
+          44.46,
+          67.67,
+          72.14
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          255.0,
+          -255.0,
+          -255.0,
+          255.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          20529,
+          -15939,
+          -24609,
+          25188
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          4.92131,
+          3.72262,
+          5.64317,
+          6.04049
+        ],
+        "measurement_duration_s": 20.271,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.24278,
+          0.18365,
+          0.27839,
+          0.29799
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "forward_left",
+        "command_signs_FL_FR_RL_RR": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          0,
+          255,
+          255,
+          0
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          0.0,
+          73.33,
+          73.24,
+          0.0
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          0.0,
+          255.0,
+          255.0,
+          0.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          0,
+          26318,
+          26696,
+          0
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          0.0,
+          6.14667,
+          6.12175,
+          0.0
+        ],
+        "measurement_duration_s": 20.279,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.0,
+          0.30311,
+          0.30188,
+          0.0
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "reverse_right",
+        "command_signs_FL_FR_RL_RR": [
+          0,
+          -1,
+          -1,
+          0
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          0,
+          -255,
+          -255,
+          0
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          0.0,
+          74.55,
+          68.45,
+          0.0
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          0.0,
+          -255.0,
+          -255.0,
+          0.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          0,
+          -26701,
+          -25027,
+          0
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          0.0,
+          6.23612,
+          5.73902,
+          0.0
+        ],
+        "measurement_duration_s": 20.284,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.0,
+          0.30743,
+          0.28293,
+          0.0
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "forward_right",
+        "command_signs_FL_FR_RL_RR": [
+          1,
+          0,
+          0,
+          1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          255,
+          0,
+          0,
+          255
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          76.59,
+          0.0,
+          0.0,
+          73.66
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          255.0,
+          0.0,
+          0.0,
+          255.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          26659,
+          0,
+          0,
+          25754
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          6.39082,
+          0.0,
+          0.0,
+          6.17623
+        ],
+        "measurement_duration_s": 20.259,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.31545,
+          0.0,
+          0.0,
+          0.30486
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "reverse_left",
+        "command_signs_FL_FR_RL_RR": [
+          -1,
+          0,
+          0,
+          -1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          -255,
+          0,
+          0,
+          -255
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          73.5,
+          0.0,
+          0.0,
+          74.49
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          -255.0,
+          0.0,
+          0.0,
+          -255.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          -25733,
+          0,
+          0,
+          -26124
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          6.16884,
+          0.0,
+          0.0,
+          6.26496
+        ],
+        "measurement_duration_s": 20.279,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.3042,
+          0.0,
+          0.0,
+          0.30894
+        ],
+        "samples": 39
+      }
+    ],
+    "trim_calibration": [
+      {
+        "direction": "forward",
+        "command_signs_FL_FR_RL_RR": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          180,
+          180,
+          180,
+          180
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          32.91,
+          34.52,
+          30.23,
+          33.21
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          180.0,
+          180.0,
+          180.0,
+          180.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          11450,
+          12374,
+          11012,
+          11622
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          2.74485,
+          2.89,
+          2.5252,
+          2.78714
+        ],
+        "measurement_duration_s": 20.26,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.13548,
+          0.14265,
+          0.12464,
+          0.13757
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "reverse",
+        "command_signs_FL_FR_RL_RR": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          -180,
+          -180,
+          -180,
+          -180
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          32.18,
+          35.51,
+          28.7,
+          33.57
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          -180.0,
+          -180.0,
+          -180.0,
+          -180.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          -11282,
+          -12628,
+          -10506,
+          -11722
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          2.70457,
+          2.94932,
+          2.40917,
+          2.81113
+        ],
+        "measurement_duration_s": 20.28,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.13336,
+          0.14543,
+          0.11879,
+          0.13861
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "left",
+        "command_signs_FL_FR_RL_RR": [
+          -1,
+          1,
+          1,
+          -1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          -180,
+          180,
+          180,
+          -180
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          32.12,
+          34.54,
+          30.22,
+          33.81
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          -180.0,
+          180.0,
+          180.0,
+          -180.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          -11332,
+          12353,
+          11015,
+          -11806
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          2.71656,
+          2.88509,
+          2.52589,
+          2.83127
+        ],
+        "measurement_duration_s": 20.266,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.13404,
+          0.14236,
+          0.12463,
+          0.1397
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "right",
+        "command_signs_FL_FR_RL_RR": [
+          1,
+          -1,
+          -1,
+          1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          180,
+          -180,
+          -180,
+          180
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          32.67,
+          35.51,
+          28.9,
+          33.39
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          180.0,
+          -180.0,
+          -180.0,
+          180.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          11400,
+          -12665,
+          -10597,
+          11723
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          2.73286,
+          2.95796,
+          2.43003,
+          2.81137
+        ],
+        "measurement_duration_s": 20.273,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.13481,
+          0.14591,
+          0.11987,
+          0.13868
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "forward_left",
+        "command_signs_FL_FR_RL_RR": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          0,
+          180,
+          180,
+          0
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          0.0,
+          34.57,
+          30.65,
+          0.0
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          0.0,
+          180.0,
+          180.0,
+          0.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          0,
+          12488,
+          11237,
+          0
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          0.0,
+          2.91662,
+          2.57679,
+          0.0
+        ],
+        "measurement_duration_s": 20.279,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.0,
+          0.14382,
+          0.12707,
+          0.0
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "reverse_right",
+        "command_signs_FL_FR_RL_RR": [
+          0,
+          -1,
+          -1,
+          0
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          0,
+          -180,
+          -180,
+          0
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          0.0,
+          35.68,
+          29.56,
+          0.0
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          0.0,
+          -180.0,
+          -180.0,
+          0.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          0,
+          -12855,
+          -10772,
+          0
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          0.0,
+          3.00234,
+          2.47016,
+          0.0
+        ],
+        "measurement_duration_s": 20.279,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.0,
+          0.14805,
+          0.12181,
+          0.0
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "forward_right",
+        "command_signs_FL_FR_RL_RR": [
+          1,
+          0,
+          0,
+          1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          180,
+          0,
+          0,
+          180
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          33.19,
+          0.0,
+          0.0,
+          34.35
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          180.0,
+          0.0,
+          0.0,
+          180.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          11633,
+          0,
+          0,
+          11936
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          2.78872,
+          0.0,
+          0.0,
+          2.86245
+        ],
+        "measurement_duration_s": 20.266,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.1376,
+          0.0,
+          0.0,
+          0.14124
+        ],
+        "samples": 39
+      },
+      {
+        "direction": "reverse_left",
+        "command_signs_FL_FR_RL_RR": [
+          -1,
+          0,
+          0,
+          -1
+        ],
+        "requested_pwm_FL_FR_RL_RR": [
+          -180,
+          0,
+          0,
+          -180
+        ],
+        "mean_abs_rpm_FL_FR_RL_RR": [
+          32.95,
+          0.0,
+          0.0,
+          34.35
+        ],
+        "mean_pwm_feedback_FL_FR_RL_RR": [
+          -180.0,
+          0.0,
+          0.0,
+          -180.0
+        ],
+        "encoder_delta_FL_FR_RL_RR": [
+          -11439,
+          0,
+          0,
+          -12041
+        ],
+        "encoder_travel_m_FL_FR_RL_RR": [
+          2.74221,
+          0.0,
+          0.0,
+          2.88763
+        ],
+        "measurement_duration_s": 20.279,
+        "encoder_travel_rate_mps_FL_FR_RL_RR": [
+          0.13523,
+          0.0,
+          0.0,
+          0.1424
+        ],
+        "samples": 39
+      }
+    ]
+  },
+  "calibration": {
+    "method": "median per-wheel encoder travel rate across active 8-direction runs",
+    "old_trim_FL_FR_RL_RR": [
+      -84,
+      -74,
+      -66,
+      -84
+    ],
+    "candidate_trim_FL_FR_RL_RR": [
+      -84,
+      -75,
+      -64,
+      -84
+    ],
+    "per_wheel": [
+      {
+        "wheel": "FL",
+        "measured_median_encoder_travel_rate_mps": 0.13502,
+        "relative_speed_error": 0.0021,
+        "previous_trim": -84,
+        "suggested_delta": 0,
+        "candidate_trim": -84
+      },
+      {
+        "wheel": "FR",
+        "measured_median_encoder_travel_rate_mps": 0.14463,
+        "relative_speed_error": -0.0075,
+        "previous_trim": -74,
+        "suggested_delta": -1,
+        "candidate_trim": -75
+      },
+      {
+        "wheel": "RL",
+        "measured_median_encoder_travel_rate_mps": 0.12322,
+        "relative_speed_error": 0.0139,
+        "previous_trim": -66,
+        "suggested_delta": 2,
+        "candidate_trim": -64
+      },
+      {
+        "wheel": "RR",
+        "measured_median_encoder_travel_rate_mps": 0.13919,
+        "relative_speed_error": -0.0021,
+        "previous_trim": -84,
+        "suggested_delta": 0,
+        "candidate_trim": -84
+      }
+    ],
+    "note": "Lifted-wheel trim is provisional; validate equal distance on floor at low speed."
+  },
+  "persisted_to_config": false
+}

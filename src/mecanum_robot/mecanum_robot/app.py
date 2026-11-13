@@ -375,6 +375,13 @@ def pi_hardware_status_visible(workspace: Path, discovery_endpoint: str) -> bool
                 timeout=5.0,
                 check=False,
             )
+        except subprocess.TimeoutExpired:
+            # Right after the tunnel/discovery server comes up the Pi's
+            # participants may not have re-registered yet, so `topic echo
+            # --once` blocks. That is one failed attempt, not a final
+            # verdict: returning False here skipped the remaining retries and
+            # made app.py restart the healthy gateway on every launch.
+            continue
         except (OSError, subprocess.SubprocessError):
             return False
         if result.returncode == 0:
@@ -431,6 +438,8 @@ def pi_stm32_command_subscriber_visible(workspace: Path, discovery_endpoint: str
                 ["/bin/bash", "-lc", command], cwd=str(workspace), env=env,
                 capture_output=True, text=True, timeout=5.0, check=False,
             )
+        except subprocess.TimeoutExpired:
+            continue  # one failed attempt; see pi_hardware_status_visible
         except (OSError, subprocess.SubprocessError):
             return False
         if result.returncode == 0:
@@ -539,7 +548,11 @@ def main(args=None):
         labview_args = ""
         camera_tf_args = ""
         if os.environ.get("MECANUM_CAMERA_TF", "0") == "1":
-            pose_file = Path(get_package_share_directory("mecanum_robot")) / "config" / "camera_lidar_extrinsics.yaml"
+            # Operator calibration (~/.config/mecanum_robot, written by the
+            # dashboard calibration panel) wins over the packaged default.
+            from .camera_lidar_autocal import preferred_calibration_path
+            pose_file = Path(preferred_calibration_path(str(
+                Path(get_package_share_directory("mecanum_robot")) / "config" / "camera_lidar_extrinsics.yaml")))
             try:
                 pose_data = yaml.safe_load(pose_file.read_text(encoding="utf-8")) or {}
                 pose = pose_data["camera_pose_base_link"]
@@ -822,7 +835,10 @@ def main(args=None):
         ros_node.send_command("both", "STOP")
         time.sleep(0.15)
         # QApplication.quit() from Ctrl+C does not reliably dispatch
-        # Dashboard.closeEvent. Reap every launch/process started by its UI.
+        # Dashboard.closeEvent. Reap every launch/process started by its UI,
+        # and stop the camera/fusion QThreads before Qt destroys them
+        # ("QThread: Destroyed while thread is still running" -> Aborted).
+        window.stop_background_threads()
         window.stop_all_navigation()
         if rclpy.ok():
             rclpy.shutdown()

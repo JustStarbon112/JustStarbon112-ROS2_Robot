@@ -48,6 +48,7 @@ from ament_index_python.packages import get_package_share_directory
 
 from .ros_bridge import DashboardRosNode
 from .http_mjpeg_camera import HttpMjpegCamera
+from .camera_lidar_autocal import optical_from_laser, preferred_calibration_path
 from .camera_lidar_fusion import (
     load_calibration,
     resolve_calibration_path,
@@ -135,10 +136,12 @@ class CameraLidarFusionWorker(QThread):
                 self.msleep(100)
                 continue
             try:
-                width, height, K, D, reprojection_error = load_calibration(self.calibration_path)
-                # Validate the measured base_link camera pose. camera_tf must
-                # have been explicitly enabled in the launch/xacro TF tree.
-                load_extrinsic(self.extrinsic_path)
+                # Operator calibration in ~/.config/mecanum_robot wins over the
+                # packaged default and is re-read every frame, so a fresh
+                # calibration shows up without restarting the app (ADR-013).
+                width, height, K, D, reprojection_error = load_calibration(
+                    preferred_calibration_path(self.calibration_path))
+                camera_xyz, camera_rpy = load_extrinsic(preferred_calibration_path(self.extrinsic_path))
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 self._emit_status(str(exc).split(":", 1)[0], detail=str(exc))
                 self.msleep(200)
@@ -157,7 +160,9 @@ class CameraLidarFusionWorker(QThread):
                 continue
             try:
                 points = scan_to_laser_points(scan)
-                T = self.dashboard.ros.fusion_transform_matrix()
+                # base_link <- laser comes from the always-present URDF; the
+                # camera pose comes from the extrinsic YAML.
+                T = optical_from_laser(camera_xyz, camera_rpy, self.dashboard._laser_in_base())
                 projected = project_laser_points(points, T, K, D, width, height)
                 rgb = frame.convertToFormat(QImage.Format_RGB888)
                 raw = rgb.bits().asstring(rgb.byteCount())
@@ -1404,7 +1409,6 @@ class Dashboard(QMainWindow):
         self.mode = "STOP"
         self.camera_stream = None
         self._fusion_overlay_image = None
-        self._fusion_frame_count = 0
         self.vehicle_fields: Dict[str, QDoubleSpinBox] = {}
         self.pid_fields: Dict[str, QDoubleSpinBox] = {}
         self.sensor_fields: Dict[str, List[QDoubleSpinBox]] = {}
@@ -1632,9 +1636,6 @@ class Dashboard(QMainWindow):
         self.fusion_status_label.setWordWrap(True)
         self.fusion_status_label.setStyleSheet("color:#666")
         fusion_controls.addWidget(self.fusion_status_label, 1)
-        self.save_calibration_frame_button = QPushButton("Lưu ảnh calibration")
-        self.save_calibration_frame_button.clicked.connect(self.save_camera_calibration_frame)
-        fusion_controls.addWidget(self.save_calibration_frame_button)
         camera_layout.addLayout(fusion_controls)
         camera_url_row = QHBoxLayout()
         self.camera_url_edit = QLineEdit(
@@ -3454,23 +3455,13 @@ class Dashboard(QMainWindow):
             parts.append(str(detail))
         self.fusion_status_label.setText(" · ".join(parts))
 
-    def save_camera_calibration_frame(self) -> None:
-        stream = self.camera_stream
-        sample = stream.latest_frame_snapshot() if stream is not None else None
-        if sample is None:
-            self.fusion_status_label.setText("Không có frame camera để lưu")
-            return
-        folder = Path.home() / "mecanum_camera_calibration"
-        folder.mkdir(parents=True, exist_ok=True)
-        self._fusion_frame_count += 1
-        path = folder / f"frame_{time.time_ns()}_{self._fusion_frame_count:03d}.png"
-        if not sample[0].save(str(path), "PNG"):
-            self.fusion_status_label.setText("Không lưu được ảnh calibration")
-            return
-        self.fusion_status_label.setText(
-            f"Đã lưu {path.name} ({sample[0].width()}×{sample[0].height()}); "
-            "di chuyển checkerboard trước mỗi lần chụp"
-        )
+    # Camera <-> LiDAR calibration is measured offline (ADR-014) and stored in
+    # ~/.config/mecanum_robot; the dashboard only displays the overlay.
+    def _laser_in_base(self):
+        try:
+            return self.ros.laser_in_base_matrix()
+        except Exception:  # TF not received yet: fall back to the URDF constants
+            return None
 
     def connect_camera_stream(self) -> None:
         """Read the camera from the Wi-Fi media endpoint, never from DDS."""
@@ -5472,13 +5463,17 @@ class Dashboard(QMainWindow):
             return
         self.statusBar().showMessage(f"Đang lưu occupancy map vào {target}…", 7000)
 
-    def closeEvent(self, event) -> None:
+    def stop_background_threads(self) -> None:
+        """Stop QThreads; also called from app.py when Ctrl+C bypasses closeEvent."""
         if hasattr(self, "fusion_worker") and self.fusion_worker.isRunning():
             self.fusion_worker.requestInterruption()
             self.fusion_worker.wait(2500)
         if self.camera_stream is not None:
             self.camera_stream.requestInterruption()
             self.camera_stream.wait(3500)
+
+    def closeEvent(self, event) -> None:
+        self.stop_background_threads()
         self.ros.send_gamepad(False)
         self.ros.send_command("both", "STOP")
         self.ros.send_twist(0.0, 0.0, 0.0)

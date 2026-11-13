@@ -241,4 +241,6 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        # ros2 launch may already have shut the context down on Ctrl+C.
+        if rclpy.ok():
+            rclpy.shutdown()

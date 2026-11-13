@@ -122,10 +122,13 @@ Chỉ mở `README.md` / `PROJECT_STATE_AND_RECOVERY.md` khi cần chi tiết s�
 
 ## 7. Trạng thái hiện tại
 
-Xem `docs/STATUS.md`. Tóm tắt 2026-11-10 16:10:
-- ✅ Đồng hồ Pi đã đúng (đặt tay), **LiDAR / ESP32 / STM32 / IMU đều chạy**.
-- 🟡 Camera **không xuất dữ liệu ở tầng thiết bị** — chờ thao tác vật lý,
-  xem `docs/CAMERA_DIAGNOSIS.md`.
-- 🟠 DDS thấy node nhưng **không thấy topic** (SEDP không qua discovery server).
-- 🟠 Giờ Pi chưa bền (không RTC/NTP) — khởi động lại là DDS chết lại.
+Xem `docs/STATUS.md`. Tóm tắt 2026-11-14 00:45:
+- ✅ Pi đã flash lại thẻ nhớ và khôi phục (runbook: `tools/TUNNEL.md` cuối file).
+- ✅ **LiDAR / ESP32 / STM32 / IMU / camera đều chạy**; DDS giữ Discovery Server (ADR-012) —
+  lệnh `ros2` CLI phải có `ROS_SUPER_CLIENT=TRUE`.
+- ✅ Giờ Pi bền: `systemd-timesyncd` lấy giờ laptop `10.200.0.1` mỗi lần boot.
+- ✅ Camera↔LiDAR đã hiệu chuẩn bằng số đo thật (ADR-014: f 627 px, camera 7.38 cm trước LiDAR,
+  yaw +8.3°); dashboard không còn nút hiệu chuẩn.
+- ✅ `pytest test/` 239 passed, 0 failed (12 test lỗi thời đã cập nhật 2026-11-14).
+- ✅ 4 bánh quay đều: PID Kp 0.5 / Ki 2.0, trim 0 (ADR-015) — 8 hướng 60 RPM lệch ≤ 1.6 %.
 Chi tiết + số đo: `docs/PLAN_CAMERA_LIDAR_AI.md`, `docs/STATUS.md`.

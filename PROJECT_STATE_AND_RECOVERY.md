@@ -4,6 +4,15 @@
 > File này là tài liệu kỹ thuật sâu (Tier 2) — chỉ cập nhật khi thay đổi cơ chế an toàn,
 > PID, arbiter, watchdog hoặc TF tree. Trạng thái ngắn gọn nằm ở `docs/STATUS.md`.
 
+## PID bánh và trim — 2026-11-14 (ADR-015)
+
+- `wheel_pid.json`: mọi bánh `kp=0.5, ki=2.0, kd=0`, trim `[0,0,0,0]` (cũ: kp 0.7, ki 0, trim −84/−74/−66/−84;
+  bản sao `~/.config/mecanum_robot/wheel_pid.json.bak-2026-11-14`). Mặc định `wheel_pid_store.py` cùng giá trị.
+- Lý do: không có Ki, bánh chỉ đạt ~30 % lệnh ở 35 RPM và săn ở tốc độ thấp khi lùi; trim âm lớn đẩy PWM
+  dưới ngưỡng khởi động. Có Ki: ±2 % ở 20–60 RPM, PWM σ ≤ 4. Firmware tự xả tích phân khi target = 0.
+- Không đổi watchdog, arbiter, motion guard, giới hạn tốc độ (`max_motor_rpm` 60) hay chiều encoder.
+- Khôi phục cấu hình cũ: chép file `.bak` về `wheel_pid.json` rồi khởi động lại `app.py`.
+
 ## Hiển thị TF IMU trong RViz — 2026-11-01
 
 - URDF/Xacro đã có `imu_link` nối fixed từ `base_link` bằng `imu_joint`, tại

@@ -103,6 +103,8 @@ source /opt/ros/humble/setup.bash
 source ~/DoAn_XeTuHanh_ROS2/install/setup.bash
 export ROS_DOMAIN_ID=17 ROS_LOCALHOST_ONLY=0
 export ROS_DISCOVERY_SERVER=10.200.0.1:11812
+export ROS_SUPER_CLIENT=TRUE        # bắt buộc cho ros2 CLI, xem mục "Lưu ý khi dùng ros2 CLI"
+export FASTRTPS_DEFAULT_PROFILES_FILE=~/DoAn_XeTuHanh_ROS2/tools/fastdds/laptop.xml
 ```
 
 Kiểm tra server:
@@ -206,8 +208,11 @@ rclpy (đặt `ROS_DISCOVERY_SERVER=10.200.0.1:11812`) và đọc
 
 ### Lưu ý khi dùng `ros2` CLI
 
-Với Discovery Server, `ros2 topic list` có thể **không liệt kê** topic của Pi
-(đây là hạn chế của CLI, không phải DDS hỏng):
+Client thường của Discovery Server chỉ nhận endpoint khớp với chính nó, nên `ros2 topic list`
+**rỗng** nếu thiếu `ROS_SUPER_CLIENT=TRUE` (đây là nguyên nhân thật của "topic list rỗng"
+ngày 2026-11-10, không phải DDS hỏng — ADR-012). Đặt biến đó thì `ros2 topic list/hz/echo`
+thấy đủ topic Pi (đo 2026-11-14: `/scan_full` 10.04 Hz, `/imu/data_raw` 24.5 Hz). Không đổi Pi
+sang `initialPeers` riêng lẻ: Pi và laptop phải cùng một cơ chế discovery.
 
 - `ros2 node list` vẫn thấy đủ node của Pi.
 - Muốn đọc dữ liệu, chỉ định rõ type:
@@ -227,3 +232,38 @@ mỗi lần) thay vì reset board hoặc gateway.
 Ngoài ra cần rule sudoers cho phép `pi-tunnel` điều khiển service mà không hỏi
 mật khẩu: `/etc/sudoers.d/pi-tunnel` trên WSL và
 `/etc/sudoers.d/pi-mecanum-gateway` trên Pi.
+
+## Khôi phục Pi sau khi flash lại thẻ nhớ (đã làm 2026-11-13/14)
+
+Thẻ nhớ mới (Raspberry Pi OS Bookworm 64-bit, user `quan`) mất toàn bộ phần phía Pi. Mã nguồn
+luôn nằm trên laptop; Pi chỉ là bản deploy. Thứ tự đã dùng:
+
+1. **SSH key + host key mới** (chạy trong terminal Ubuntu, nhập mật khẩu Pi một lần):
+   `ssh-keygen -R 192.168.137.67; ssh-keygen -R 10.200.0.2; sudo ssh-keygen -R "[127.0.0.1]:2222" -f /root/.ssh/known_hosts`
+   rồi chép `~/.ssh/id_ed25519.pub` + `~/.ssh/wsl_pi_tunnel.pub` vào `~quan/.ssh/authorized_keys`
+   (qua `/mnt/c/Windows/System32/OpenSSH/ssh.exe`, vì WSL không tới thẳng mạng hotspot).
+2. **IP cố định .67 hiển thị đúng trên Mobile hotspot:** Windows ICS không có DHCP reservation,
+   nhưng cấp lại địa chỉ client xin. Profile NetworkManager `preconfigured` để `ipv4.method auto`
+   và lease `/var/lib/NetworkManager/internal-*-wlan0.lease` chứa `ADDRESS=192.168.137.67`
+   → Pi xin lại .67 mỗi lần kết nối (đã kiểm tra qua reboot). DHCP hotspot không gửi DNS nên
+   profile có `ipv4.dns "8.8.8.8 1.1.1.1"`. Nếu Pi không ra Internet: tắt/bật Mobile hotspot.
+3. **Phía Pi của tunnel:** `/etc/ssh/sshd_config.d/10-tunnel.conf` (`PermitTunnel point-to-point`),
+   `/etc/systemd/system/wsl-tun0.service` (tạo `tun0` 10.200.0.2/30 cho user `quan`),
+   `/usr/local/bin/pi-tun-guard.sh` (dọn `tun0` cũ, được `pi-tunnel-run.sh` gọi bằng `sudo -n`).
+   Phía WSL không phải làm gì — `pi-tunnel.service` tự nối lại.
+4. **Phần cứng:** `bash pi/setup_pi_host.sh` (udev, UART, I2C) + `echo i2c-dev | sudo tee
+   /etc/modules-load.d/i2c-dev.conf`; reboot; kiểm tra `/dev/robot_esp32 /dev/robot_lidar /dev/serial0 /dev/i2c-1`.
+5. **Docker + ROS 2 Humble:** `curl -fsSL https://get.docker.com | sudo sh; sudo usermod -aG docker quan`;
+   trên laptop `./scripts/deploy_to_pi.sh` (rsync + build image `mecanum-robot-humble:local`,
+   ~10 phút). Pi **không** cài ROS native — Humble chỉ chạy trong container.
+6. **Service tự khởi động:** chép `tools/systemd/pi-mecanum-gateway{.service,-check.service,-check.timer}`
+   vào `/etc/systemd/system/`, `pi-mecanum-gateway-{start,check}.sh` vào `/usr/local/sbin/`, rồi
+   `sudo systemctl enable --now pi-mecanum-gateway.service pi-mecanum-gateway-check.timer`.
+7. **Camera:** `bash pi/install_mecanum_media.sh` (ustreamer + `mecanum-media.service`, :8080).
+8. **Giờ theo laptop:** `/etc/systemd/timesyncd.conf.d/99-mecanum.conf` = `NTP=10.200.0.1`
+   (chrony laptop đã phục vụ, xem `scripts/configure_robot_time_sync.sh`).
+9. **CPU performance:** `cpu-performance.service` (oneshot đặt governor `performance` mỗi lần boot;
+   Bookworm không còn `cpufrequtils` cho `tools/tune_pi_realtime.sh`).
+10. Gói chẩn đoán: `sudo apt install i2c-tools python3-serial python3-smbus`.
+11. Tay cầm Bluetooth phải ghép lại bằng nút “Kết nối Bluetooth” trên dashboard.
+

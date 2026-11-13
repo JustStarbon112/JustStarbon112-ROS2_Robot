@@ -401,7 +401,11 @@ def derive_trim(calibration_rows, pwm, max_step):
     proposed = []
     detail = []
     for wheel, speed, old in zip(WHEELS, wheel_speeds, current_trim):
-        relative = (reference - speed) / max(reference, 1.0)
+        # Speeds are encoder travel rates in m/s (~0.14 at PWM 180). The old
+        # ``max(reference, 1.0)`` guard was written for RPM and divided every
+        # error by 1.0 instead of ~0.14, shrinking it ~7x so trim never
+        # converged (RL 10 % slow -> suggested +2). Guard only against zero.
+        relative = (reference - speed) / max(reference, 1e-6)
         raw_step = int(round(pwm * relative))
         step = max(-max_step, min(max_step, raw_step))
         new = max(-100, min(100, old + step))

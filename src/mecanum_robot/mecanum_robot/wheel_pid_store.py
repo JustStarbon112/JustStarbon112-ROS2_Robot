@@ -20,17 +20,21 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 WHEEL_ORDER: Tuple[str, ...] = ("FL", "FR", "RL", "RR")
 
-#: Gains that were measured on the robot (see the calibration report).
-#: ``kp`` is expressed in PWM per RPM of speed error.
+#: Gains measured on the robot 2026-11-14 (ADR-015, scripts/pid_sweep_2026-11-14.json):
+#: the integral term equalises the four motors, so every wheel tracks 20/35/55 RPM
+#: within +/-2 % in both directions with < 4 PWM jitter. ``kp``/``ki`` are in
+#: PWM per RPM of speed error (scaled by 255 / max_motor_rpm in the firmware).
 DEFAULT_WHEEL_PID: Dict[str, Tuple[float, float, float]] = {
-    "FL": (8.0, 0.0, 0.0),
-    "FR": (8.0, 0.0, 0.0),
-    "RL": (8.0, 0.0, 0.0),
-    "RR": (8.0, 0.0, 0.0),
+    "FL": (0.5, 2.0, 0.0),
+    "FR": (0.5, 2.0, 0.0),
+    "RL": (0.5, 2.0, 0.0),
+    "RR": (0.5, 2.0, 0.0),
 }
 
 #: PWM trim per wheel (FL/FR/RL/RR), the same units as the STM32 ``TRIM``.
-DEFAULT_WHEEL_TRIM: Tuple[int, int, int, int] = (-5, -1, 6, 6)
+#: Zero on purpose: a large static trim pushed low-speed reverse duty below the
+#: motor breakaway and made the PID hunt (choppy wheels); Ki does the balancing.
+DEFAULT_WHEEL_TRIM: Tuple[int, int, int, int] = (0, 0, 0, 0)
 
 
 def wheel_pid_path() -> Path:

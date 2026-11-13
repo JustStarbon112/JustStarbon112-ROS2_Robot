@@ -11,7 +11,13 @@ import math
 from mecanum_robot.control_logic import gamepad_deadzone, gamepad_mecanum_twist
 
 # Axis indices of the Linux hid-playstation layout the config assumes.
+# Stick X grows to the RIGHT and stick Y grows DOWNWARD (raw DS4 convention);
+# verified on the robot 2026-11-14: left stick right -> robot strafes right.
 LX, LY, L2, RX, RY, R2, DX, DY = range(8)
+
+# The left stick is one 360-degree vector clamped to the unit circle, so a
+# full corner push (|x| = |y| = 1) gives sqrt(0.5) of the speed per axis.
+DIAG = 0.22 * math.sqrt(0.5)
 
 
 def _buttons(*pressed):
@@ -56,11 +62,10 @@ def test_left_stick_y_is_forward_backward():
 def test_left_stick_x_strafes():
     vx, vy, wz = gamepad_mecanum_twist(_axes(LX=1.0), _buttons(4))
     assert math.isclose(vx, 0.0, abs_tol=1e-9)
-    assert math.isclose(vy, 0.22, abs_tol=1e-9)  # stick left = +y
+    assert math.isclose(vy, -0.22, abs_tol=1e-9)  # stick right = strafe right = -y
     assert math.isclose(wz, 0.0, abs_tol=1e-9)
-
-    vx, vy, wz = gamepad_mecanum_twist(_axes(LX=-1.0), _buttons(4))
-    assert math.isclose(vy, -0.22, abs_tol=1e-9)  # stick right = -y
+    _, vy, _ = gamepad_mecanum_twist(_axes(LX=-1.0), _buttons(4))
+    assert math.isclose(vy, 0.22, abs_tol=1e-9)   # stick left = +y
 
 
 def test_right_stick_x_rotates_and_never_strafes():
@@ -83,25 +88,25 @@ def test_right_stick_y_is_second_forward_channel():
 
 
 def test_left_stick_drives_diagonals_alone():
-    # Forward-right diagonal: left stick up + right (reports negative X).
-    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=-1.0, LX=-1.0), _buttons(4))
-    assert math.isclose(vx, 0.22, abs_tol=1e-9)
-    assert math.isclose(vy, -0.22, abs_tol=1e-9)
+    # Forward-right diagonal: left stick up + right (positive X).
+    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=-1.0, LX=1.0), _buttons(4))
+    assert math.isclose(vx, DIAG, abs_tol=1e-9)
+    assert math.isclose(vy, -DIAG, abs_tol=1e-9)
 
-    # Backward-left diagonal: left stick down + left (reports positive X).
-    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=1.0, LX=1.0), _buttons(4))
-    assert math.isclose(vx, -0.22, abs_tol=1e-9)
-    assert math.isclose(vy, 0.22, abs_tol=1e-9)
+    # Backward-left diagonal: left stick down + left (negative X).
+    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=1.0, LX=-1.0), _buttons(4))
+    assert math.isclose(vx, -DIAG, abs_tol=1e-9)
+    assert math.isclose(vy, DIAG, abs_tol=1e-9)
 
     # Backward-right diagonal: left stick down + right.
-    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=1.0, LX=-1.0), _buttons(4))
-    assert math.isclose(vx, -0.22, abs_tol=1e-9)
-    assert math.isclose(vy, -0.22, abs_tol=1e-9)
+    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=1.0, LX=1.0), _buttons(4))
+    assert math.isclose(vx, -DIAG, abs_tol=1e-9)
+    assert math.isclose(vy, -DIAG, abs_tol=1e-9)
 
     # Forward-left diagonal: left stick up + left.
-    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=-1.0, LX=1.0), _buttons(4))
-    assert math.isclose(vx, 0.22, abs_tol=1e-9)
-    assert math.isclose(vy, 0.22, abs_tol=1e-9)
+    vx, vy, wz = gamepad_mecanum_twist(_axes(LY=-1.0, LX=-1.0), _buttons(4))
+    assert math.isclose(vx, DIAG, abs_tol=1e-9)
+    assert math.isclose(vy, DIAG, abs_tol=1e-9)
 
 
 def test_right_stick_drives_forward_and_turns_like_a_rubber_wheel_robot():
@@ -128,15 +133,15 @@ def test_left_translates_and_right_rotates_at_the_same_time():
     # Left stick forward+strafe, right stick left = rotate CCW.  The two
     # sticks are independent: the right one never adds a strafe.
     vx, vy, wz = gamepad_mecanum_twist(_axes(LY=-1.0, LX=1.0, RX=-1.0), _buttons(4))
-    assert math.isclose(vx, 0.22, abs_tol=1e-9)
-    assert math.isclose(vy, -0.22, abs_tol=1e-9)
+    assert math.isclose(vx, DIAG, abs_tol=1e-9)
+    assert math.isclose(vy, -DIAG, abs_tol=1e-9)
     assert math.isclose(wz, 0.90, abs_tol=1e-9)
 
 
 def test_turbo_scales_all_axes():
     vx, vy, wz = gamepad_mecanum_twist(_axes(LY=-1.0, LX=1.0, RX=1.0), _buttons(4, 5))
-    assert math.isclose(vx, 0.22 * 1.6, abs_tol=1e-9)
-    assert math.isclose(vy, -0.22 * 1.6, abs_tol=1e-9)
+    assert math.isclose(vx, DIAG * 1.6, abs_tol=1e-9)
+    assert math.isclose(vy, -DIAG * 1.6, abs_tol=1e-9)
     assert math.isclose(wz, -0.90 * 1.6, abs_tol=1e-9)
 
 
@@ -188,16 +193,17 @@ def test_turn_around_ignores_translation_and_scales_with_turbo():
     assert math.isclose(turbo, -0.90 * 1.6, abs_tol=1e-9)
 
 
-def test_gamepad_is_enabled_by_default_in_config():
-    # The project keeps 8-way mecanum gamepad teleop always on; there is no
-    # enable checkbox any more, so the shipped config must default to enabled.
+def test_gamepad_is_disabled_until_manual_mode_in_config():
+    # Safety: teleop starts disabled and the dashboard enables it through
+    # /robot/gamepad/command only after the operator selects MANUAL
+    # (seen in the 2026-11-14 app log: "Gamepad enabled=True" after MANUAL).
     from pathlib import Path
 
     import yaml
 
     config = Path(__file__).resolve().parents[1] / "config" / "gamepad.yaml"
     params = yaml.safe_load(config.read_text())["gamepad_driver"]["ros__parameters"]
-    assert params["enabled"] is True
+    assert params["enabled"] is False
     # Deadman (L1) and turbo (R1) buttons stay wired for safety.
     assert params["enable_button"] == 4
     assert params["turbo_button"] == 5
@@ -241,12 +247,12 @@ def test_left_stick_keeps_all_eight_directions():
     cases = {
         (-1.0, 0.0): (0.22, 0.0),
         (1.0, 0.0): (-0.22, 0.0),
-        (0.0, -1.0): (0.0, -0.22),
-        (0.0, 1.0): (0.0, 0.22),
-        (-1.0, -1.0): (0.22, -0.22),
-        (-1.0, 1.0): (0.22, 0.22),
-        (1.0, -1.0): (-0.22, -0.22),
-        (1.0, 1.0): (-0.22, 0.22),
+        (0.0, 1.0): (0.0, -0.22),      # stick right -> strafe right
+        (0.0, -1.0): (0.0, 0.22),      # stick left  -> strafe left
+        (-1.0, 1.0): (DIAG, -DIAG),    # forward-right
+        (-1.0, -1.0): (DIAG, DIAG),    # forward-left
+        (1.0, 1.0): (-DIAG, -DIAG),    # backward-right
+        (1.0, -1.0): (-DIAG, DIAG),    # backward-left
     }
     for (ly, lx), (want_vx, want_vy) in cases.items():
         vx, vy, wz = gamepad_mecanum_twist(_axes(LY=ly, LX=lx), _buttons(4))
@@ -267,10 +273,10 @@ def test_diagonal_stops_the_two_idle_wheels_exactly():
 
     diag = math.sqrt(0.5)
     for lx, ly, idle in (
-        (diag, -diag, (0, 3)),      # forward + right  -> FL, RR idle
-        (-diag, -diag, (1, 2)),     # forward + left   -> FR, RL idle
-        (diag, diag, (1, 2)),       # backward + right -> FR, RL idle
-        (-diag, diag, (0, 3)),      # backward + left  -> FL, RR idle
+        (diag, -diag, (1, 2)),      # forward + right  -> FR, RL idle (log: 60/-2.9/-2.9/60)
+        (-diag, -diag, (0, 3)),     # forward + left   -> FL, RR idle
+        (diag, diag, (0, 3)),       # backward + right -> FL, RR idle
+        (-diag, diag, (1, 2)),      # backward + left  -> FR, RL idle
     ):
         vx, vy, wz = gamepad_mecanum_twist(_axes(LX=lx, LY=ly), _buttons(4))
         assert math.isclose(wz, 0.0, abs_tol=1e-9)

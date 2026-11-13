@@ -257,9 +257,19 @@ class DashboardRosNode(Node):
 
     def fusion_transform_matrix(self) -> np.ndarray:
         """Return latest TF target camera optical frame, source laser."""
-        transform = self.tf_buffer.lookup_transform(
-            "camera_optical_frame", "laser", rclpy.time.Time()
-        ).transform
+        return self._lookup_matrix("camera_optical_frame", "laser")
+
+    def laser_in_base_matrix(self) -> np.ndarray:
+        """Return the static URDF transform base_link <- laser (always published).
+
+        The camera overlay composes this with the calibrated camera pose from
+        the extrinsic YAML, so it neither needs the optional ``camera_tf``
+        frames nor an app restart after re-calibration (ADR-013).
+        """
+        return self._lookup_matrix("base_link", "laser")
+
+    def _lookup_matrix(self, target: str, source: str) -> np.ndarray:
+        transform = self.tf_buffer.lookup_transform(target, source, rclpy.time.Time()).transform
         t, q = transform.translation, transform.rotation
         x, y, z, w = q.x, q.y, q.z, q.w
         matrix = np.eye(4, dtype=np.float64)

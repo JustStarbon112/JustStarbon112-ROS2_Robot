@@ -55,7 +55,8 @@ management đi các đường riêng. Nếu snapshot preflight lỗi, cài đặ
 ---
 
 ## ADR-010 — Geometric overlay dùng HTTP frame hiện tại và `/scan/local`, mặc định tắt
-**Trạng thái:** ACCEPTED · 2026-11-11
+**Trạng thái:** ACCEPTED · 2026-11-11 · phần "intrinsic từ ảnh dashboard" và "phép chiếu lấy từ TF2"
+SUPERSEDED by ADR-013 (2026-11-14)
 **Bối cảnh:** Dashboard đã nhận camera qua HTTP riêng; `/scan/local` đã được laptop controller
 đưa về frame `laser`, kiểm tra TF và timestamp. Ảnh không có ROS header/capture timestamp,
 CameraInfo ROS hiện có K=0, và pose camera vật lý chưa được xác nhận.
@@ -125,7 +126,7 @@ thay đổi. `tools/docs_check.sh` kiểm tra tự động.
 ---
 
 ## ADR-011 — Hiệu chuẩn camera↔LiDAR bằng vật phẳng do chính LiDAR đo
-**Trạng thái:** ACCEPTED · 2026-11-12
+**Trạng thái:** SUPERSEDED by ADR-013 · 2026-11-14 (ý tưởng giữ nguyên, mở rộng lên nhiều tư thế)
 **Bối cảnh:** Quy trình cũ yêu cầu ≥25 ảnh checkerboard ở nhiều góc và một thước dài để đo
 khoảng cách/kích thước ô. Người dùng không có thước dài, không muốn chụp 25 ảnh, và tấm
 checkerboard in trên giấy cũng không phẳng. Trong khi đó LiDAR 2D đã cho vị trí tuyệt đối
@@ -149,3 +150,89 @@ checkerboard in trên giấy cũng không phẳng. Trong khi đó LiDAR 2D đã 
   thì chỉnh `z` 2–3 cm mỗi lần, nếu lệch ngang thì đo lại `u_*` và chạy lại script.
 **Test:** Script khớp 3 ràng buộc với residual 0.00 px; overlay đặt đúng trên mặt vật
 (u 100..575, v≈235); `pytest test_camera_lidar_fusion.py` + test camera_tf PASS (9 tests).
+
+---
+
+## ADR-012 — Giữ Fast DDS Discovery Server; huỷ migration `initialPeers`
+**Trạng thái:** ACCEPTED · 2026-11-14
+**Bối cảnh:** Ngày 2026-11-12/13 OpenCode bắt đầu chuyển discovery sang `initialPeersList`
+(comment trong `pi/compose.yaml` gọi là "ADR-013" nhưng ADR đó chưa từng được ghi). Việc dừng
+giữa chừng: Pi bỏ `ROS_DISCOVERY_SERVER`, laptop (`app.py`, probe, `fastdds-discovery.service`)
+vẫn dùng server → dashboard báo ESP32/STM32/IMU/LiDAR OFFLINE. Đo thêm: với `initialPeers`
+không ghi cổng, Fast DDS chỉ dò participant ID 0–3 (`maxInitialPeersRange` = 4) nên 2/6 node của Pi
+(`hardware_bridge`, `mit_control_server`) không bao giờ được thấy. Lỗi gốc dẫn tới migration
+("`ros2 topic list` rỗng") là do lệnh CLI chạy **thiếu** `ROS_SUPER_CLIENT=TRUE`: client thường
+của Discovery Server chỉ nhận endpoint khớp với mình.
+**Quyết định:** Một cơ chế duy nhất là Discovery Server `10.200.0.1:11812` qua `tun0`.
+Container Pi đặt `ROS_DISCOVERY_SERVER`; `pi.xml`/`laptop.xml` chỉ giới hạn interface
+(`10.200.0.x`, `127.0.0.1`) + SHM, không có `initialPeersList`. Mọi lệnh `ros2` thủ công trên
+laptop phải export `ROS_SUPER_CLIENT=TRUE` (xem `CLAUDE.md`, `tools/TUNNEL.md`).
+**Hệ quả:** ESP32/STM32/IMU/LiDAR trở lại ONLINE (đo 2026-11-14: scan 10.04 Hz, IMU 24.5 Hz,
+STM32 tx có 1 subscriber). Phụ thuộc `fastdds-discovery.service` trên laptop vẫn còn; keepalive
+đã giám sát nó. Muốn đổi sang `initialPeers` sau này phải viết ADR mới, đổi **đồng thời** Pi và
+laptop, và đặt `maxInitialPeersRange` ≥ số participant.
+
+---
+
+## ADR-013 — Hiệu chuẩn camera↔LiDAR nhiều tư thế trong dashboard, không checkerboard
+**Trạng thái:** ACCEPTED · 2026-11-14 · thay ADR-011 và phần hiệu chuẩn của ADR-010 · phần UI
+dashboard (mục 4 và nút chụp) SUPERSEDED by ADR-014 cùng ngày; module/CLI vẫn dùng
+**Bối cảnh:** Người dùng thấy quy trình ≥25 ảnh checkerboard bất tiện. ADR-011 (1 vật phẳng,
+1 ảnh) đúng hướng nhưng: chạy tay bằng CLI; 3 phương trình của **một** độ sâu chỉ có 2 ràng buộc
+độc lập (cột tâm = trung bình 2 mép) nên `ty` và `yaw` **không tách được** (giải thích nghi vấn
+"camera lệch trái 9.5 cm"); mép LiDAR lấy ở tia trúng cuối nên lệch tới nửa bước góc (~6 px);
+overlay phụ thuộc TF `camera_tf` nên phải restart app sau mỗi lần sửa extrinsic.
+**Quyết định:**
+1. Module thuần `mecanum_robot/camera_lidar_autocal.py` (có test) là nguồn duy nhất; dashboard và
+   `scripts/calibrate_camera_lidar.py` cùng dùng.
+2. Mỗi tư thế: LiDAR cho 2 mép vật (khớp đường thẳng qua mặt vật + đặt mép ở nửa bước tia ra
+   ngoài → sai số dưới 1 bước tia, xử lý được vật đặt chéo); ảnh cho cột 2 mép (Otsu trong dải
+   hàng quanh mặt phẳng scan dự đoán, ưu tiên vùng sáng trùng cột LiDAR dự đoán; từ chối vật chạm
+   mép ảnh).
+3. Tham số giải: `f` (fx=fy), `yaw`, và `ty` khi các tư thế chênh độ sâu ≥ 25 cm. `cx` cố định ở
+   tâm ảnh vì với camera nhìn thẳng nó trùng tác dụng với `yaw`. 3 tư thế ~0.6/0.9/1.3 m cho 6
+   phương trình / 3 ẩn → RMS tái chiếu là phép tự kiểm: `calibration_valid` chỉ true khi RMS ≤ 3 px,
+   max ≤ 8 px, HFOV 30–120°, nghiệm không chạm biên.
+4. `z`/`pitch` (LiDAR 2D không quan sát được) tinh chỉnh bằng thanh trượt Δz ±5 cm, Δpitch ±5°
+   trên overlay trực tiếp, rồi "Lưu tinh chỉnh".
+5. Kết quả ghi ở `~/.config/mecanum_robot/` (ngoài repo); fusion và `app.py` ưu tiên file này,
+   file trong `config/` là mặc định. Overlay dựng `optical←laser` = pose camera (YAML + offset) ∘
+   TF `base_link←laser` (luôn có từ URDF) → không cần `MECANUM_CAMERA_TF`, không cần restart.
+6. Xoá `src/mecanum_robot/scripts/calibrate_camera_intrinsics.py` (checkerboard ≥25 ảnh).
+**Hệ quả:** ~1 phút, 3 lần bấm, không thước, không checkerboard, có số đo chất lượng.
+Giới hạn: méo ống kính chưa mô hình hoá (sai vài px ở rìa ảnh); `cy` giả định tâm ảnh (bù bằng
+Δpitch). Nếu cần độ chính xác dưới 2 px ở rìa ảnh mới cân nhắc thêm hiệu chuẩn méo riêng.
+
+---
+
+## ADR-014 — Hiệu chuẩn bằng số đo cơ khí + mẫu LiDAR thật, không có nút trong dashboard
+**Trạng thái:** ACCEPTED · 2026-11-14
+**Bối cảnh:** Người dùng không muốn thao tác hiệu chuẩn trong app, đã đo: ống kính cách tấm xốp
+28 cm, mép sau camera cách LiDAR 3 cm, camera thẳng hàng trước LiDAR. Robot kê bánh nên không thể
+tự lùi để tạo nhiều độ sâu (ADR-013). Ở 28 cm tấm xốp phủ kín khung nên chỉ cho vị trí dọc.
+**Quyết định:**
+1. `tx` = khoảng cách LiDAR tới mặt tấm xốp trên trục camera − 28 cm (đo: 0.0738 m).
+2. `ty = 0` theo số đo người dùng — chính là ẩn mà 1 độ sâu không tách được khỏi `yaw`.
+3. `f`, `yaw` giải từ mẫu thật (vật phẳng có 2 mép trong ảnh, LiDAR đo 2 mép) bằng
+   `camera_lidar_autocal.solve(..., ty_prior=0)`; `z` = độ cao mặt quét, `pitch` = 0.
+4. Ghi vào `~/.config/mecanum_robot/` (đang dùng) và `src/mecanum_robot/config/` (mặc định cho máy
+   khác). Dashboard chỉ hiển thị overlay; không có nút/thanh trượt hiệu chuẩn.
+5. Hiệu chuẩn lại (khi camera bị chỉnh): `scripts/calibrate_camera_lidar.py` với `--tx`, `--ty`.
+**Hệ quả:** Không thao tác trong app. Đổi lại không có phép tự kiểm phần dư (1 mẫu, 2 phương trình,
+2 ẩn) — độ đúng dựa vào số đo `ty = 0`; overlay trên ảnh thật được dùng làm nghiệm thu.
+
+---
+
+## ADR-015 — PID bánh có tích phân (Kp 0.5, Ki 2.0), trim tĩnh = 0
+**Trạng thái:** ACCEPTED · 2026-11-14
+**Bối cảnh:** Cấu hình Kp 0.7 / Ki 0 + trim −84…−66 làm bánh không đạt lệnh (35 RPM → 9–12 RPM) và
+chập chờn ở tốc độ thấp khi lùi (trim đẩy PWM dưới ngưỡng khởi động → PID săn). Firmware STM32 đã có
+khâu I (`PIDW`) nhưng chưa dùng; feed-forward tuyến tính 60 RPM↔255 không khớp đường cong motor (vùng chết
+~PWM 115, 72 RPM @255) nên chỉ P/trim không bù được, và trim/bánh không bù được bất đối xứng theo chiều (RL).
+**Quyết định:** PID mọi bánh `(0.5, 2.0, 0.0)`, trim `[0, 0, 0, 0]`, lưu `~/.config/mecanum_robot/wheel_pid.json`
+và làm mặc định trong `wheel_pid_store.py`. Chọn bằng quét vòng kín 11 cấu hình (`scripts/pid_sweep_2026-11-14.json`).
+Không đổi `max_motor_rpm` (motor 72 RPM > 60 RPM, vòng kín còn dư địa) và không đổi firmware.
+**Hệ quả:** bám lệnh ±2 % ở 20–60 RPM cả hai chiều, lệch giữa bánh ≤ 0.6 %, PWM σ ≤ 4; tích phân tự xả khi
+target = 0 (firmware) nên không mang sai số sang lệnh sau. Ki cao hơn (≥ 2.5) chưa thử; Kp ≥ 1.0 làm săn
+(PWM σ 30–40). Cần kiểm lại khi có tải trên sàn.
+

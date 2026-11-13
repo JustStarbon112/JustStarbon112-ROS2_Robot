@@ -1,0 +1,953 @@
+{
+  "meta": {
+    "args": {
+      "rpm": 60.0,
+      "seconds": 20.0,
+      "settle": 1.0,
+      "pause": 5.0,
+      "directions": null,
+      "probe_floor": false,
+      "probe_seconds": 3.0,
+      "residual_rpm": 9.5,
+      "lpf_hz": 3.0,
+      "active_min_ratio": 0.5,
+      "stdev_max": 8.0,
+      "idle_max_rpm": 6.0,
+      "idle_count_max": 50,
+      "glitch_max": 50,
+      "stop_event_max": 3,
+      "report": "/home/minhquan/.claude/jobs/78b4854a/tmp/cal/verify60.json",
+      "dry_run": false
+    },
+    "kinematics_check": "match",
+    "run_order": [
+      "forward",
+      "reverse",
+      "left",
+      "right",
+      "forward_left",
+      "reverse_right",
+      "forward_right",
+      "reverse_left"
+    ],
+    "encoder_polarity_assumed": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "tx_matched": true,
+    "idle_state": {
+      "mode": 0,
+      "safety_stop": 1,
+      "pid_enabled": 1,
+      "trim": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "max_rpm": 60.0,
+    "safety_clear": true,
+    "pid_warning": true
+  },
+  "directions": {
+    "forward": {
+      "name": "forward",
+      "target_rpm": [
+        60.0,
+        60.0,
+        60.0,
+        60.0
+      ],
+      "duration_s": 20.22,
+      "n_stm_frames": 39,
+      "n_esp_frames": 322,
+      "wheels": {
+        "FL": {
+          "target_rpm": 60.0,
+          "rpm_mean": 61.1,
+          "rpm_stdev": 2.6,
+          "rpm_samples": 39,
+          "esp_raw_mean": 60.84,
+          "pwm_mean": 220.7,
+          "encoder_delta": 20215,
+          "expected_counts": 19905.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 60.0,
+          "rpm_mean": 61.05,
+          "rpm_stdev": 2.8,
+          "rpm_samples": 39,
+          "esp_raw_mean": 60.99,
+          "pwm_mean": 224.3,
+          "encoder_delta": 20783,
+          "expected_counts": 20431.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": 60.0,
+          "rpm_mean": 60.85,
+          "rpm_stdev": 2.7,
+          "rpm_samples": 39,
+          "esp_raw_mean": 60.91,
+          "pwm_mean": 227.1,
+          "encoder_delta": 21167,
+          "expected_counts": 20809.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 60.0,
+          "rpm_mean": 61.15,
+          "rpm_stdev": 2.58,
+          "rpm_samples": 39,
+          "esp_raw_mean": 60.95,
+          "pwm_mean": 222.4,
+          "encoder_delta": 20236,
+          "expected_counts": 19898.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          60.0,
+          60.0,
+          60.0,
+          60.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "reverse": {
+      "name": "reverse",
+      "target_rpm": [
+        -60.0,
+        -60.0,
+        -60.0,
+        -60.0
+      ],
+      "duration_s": 20.22,
+      "n_stm_frames": 39,
+      "n_esp_frames": 349,
+      "wheels": {
+        "FL": {
+          "target_rpm": -60.0,
+          "rpm_mean": -60.53,
+          "rpm_stdev": 1.5,
+          "rpm_samples": 39,
+          "esp_raw_mean": -60.36,
+          "pwm_mean": -223.4,
+          "encoder_delta": -20173,
+          "expected_counts": 19935.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": -60.0,
+          "rpm_mean": -60.57,
+          "rpm_stdev": 1.77,
+          "rpm_samples": 39,
+          "esp_raw_mean": -60.41,
+          "pwm_mean": -221.1,
+          "encoder_delta": -20741,
+          "expected_counts": 20462.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": -60.0,
+          "rpm_mean": -59.83,
+          "rpm_stdev": 2.86,
+          "rpm_samples": 39,
+          "esp_raw_mean": -59.21,
+          "pwm_mean": -232.1,
+          "encoder_delta": -20693,
+          "expected_counts": 20840.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": -60.0,
+          "rpm_mean": -59.64,
+          "rpm_stdev": 3.08,
+          "rpm_samples": 39,
+          "esp_raw_mean": -59.23,
+          "pwm_mean": -222.3,
+          "encoder_delta": -19795,
+          "expected_counts": 19927.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          -60.0,
+          -60.0,
+          -60.0,
+          -60.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "left": {
+      "name": "left",
+      "target_rpm": [
+        -60.0,
+        60.0,
+        60.0,
+        -60.0
+      ],
+      "duration_s": 20.23,
+      "n_stm_frames": 39,
+      "n_esp_frames": 335,
+      "wheels": {
+        "FL": {
+          "target_rpm": -60.0,
+          "rpm_mean": -60.84,
+          "rpm_stdev": 2.31,
+          "rpm_samples": 39,
+          "esp_raw_mean": -60.59,
+          "pwm_mean": -223.7,
+          "encoder_delta": -20356,
+          "expected_counts": 19944.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 60.0,
+          "rpm_mean": 60.8,
+          "rpm_stdev": 2.21,
+          "rpm_samples": 39,
+          "esp_raw_mean": 60.7,
+          "pwm_mean": 224.7,
+          "encoder_delta": 20932,
+          "expected_counts": 20471.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": 60.0,
+          "rpm_mean": 60.6,
+          "rpm_stdev": 2.28,
+          "rpm_samples": 39,
+          "esp_raw_mean": 60.62,
+          "pwm_mean": 225.9,
+          "encoder_delta": 21284,
+          "expected_counts": 20849.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": -60.0,
+          "rpm_mean": -59.74,
+          "rpm_stdev": 4.34,
+          "rpm_samples": 39,
+          "esp_raw_mean": -59.41,
+          "pwm_mean": -222.1,
+          "encoder_delta": -19929,
+          "expected_counts": 19936.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          -60.0,
+          60.0,
+          60.0,
+          -60.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "right": {
+      "name": "right",
+      "target_rpm": [
+        60.0,
+        -60.0,
+        -60.0,
+        60.0
+      ],
+      "duration_s": 20.24,
+      "n_stm_frames": 38,
+      "n_esp_frames": 324,
+      "wheels": {
+        "FL": {
+          "target_rpm": 60.0,
+          "rpm_mean": 61.38,
+          "rpm_stdev": 4.02,
+          "rpm_samples": 38,
+          "esp_raw_mean": 61.45,
+          "pwm_mean": 222.2,
+          "encoder_delta": 20574,
+          "expected_counts": 19349.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": -60.0,
+          "rpm_mean": -61.41,
+          "rpm_stdev": 3.36,
+          "rpm_samples": 38,
+          "esp_raw_mean": -61.28,
+          "pwm_mean": -222.9,
+          "encoder_delta": -21073,
+          "expected_counts": 19860.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": -60.0,
+          "rpm_mean": -61.44,
+          "rpm_stdev": 2.83,
+          "rpm_samples": 38,
+          "esp_raw_mean": -61.28,
+          "pwm_mean": -233.0,
+          "encoder_delta": -21465,
+          "expected_counts": 20228.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 60.0,
+          "rpm_mean": 61.62,
+          "rpm_stdev": 3.83,
+          "rpm_samples": 38,
+          "esp_raw_mean": 61.57,
+          "pwm_mean": 224.1,
+          "encoder_delta": 20621,
+          "expected_counts": 19342.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          60.0,
+          -60.0,
+          -60.0,
+          60.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "forward_left": {
+      "name": "forward_left",
+      "target_rpm": [
+        0.0,
+        60.0,
+        60.0,
+        0.0
+      ],
+      "duration_s": 20.23,
+      "n_stm_frames": 38,
+      "n_esp_frames": 317,
+      "wheels": {
+        "FL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "FR": {
+          "target_rpm": 60.0,
+          "rpm_mean": 60.67,
+          "rpm_stdev": 1.54,
+          "rpm_samples": 38,
+          "esp_raw_mean": 60.73,
+          "pwm_mean": 222.1,
+          "encoder_delta": 20833,
+          "expected_counts": 19952.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": 60.0,
+          "rpm_mean": 60.46,
+          "rpm_stdev": 1.32,
+          "rpm_samples": 38,
+          "esp_raw_mean": 60.66,
+          "pwm_mean": 223.2,
+          "encoder_delta": 21194,
+          "expected_counts": 20321.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          0.0,
+          60.0,
+          60.0,
+          0.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "reverse_right": {
+      "name": "reverse_right",
+      "target_rpm": [
+        0.0,
+        -60.0,
+        -60.0,
+        0.0
+      ],
+      "duration_s": 20.23,
+      "n_stm_frames": 38,
+      "n_esp_frames": 335,
+      "wheels": {
+        "FL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "FR": {
+          "target_rpm": -60.0,
+          "rpm_mean": -61.27,
+          "rpm_stdev": 3.61,
+          "rpm_samples": 38,
+          "esp_raw_mean": -61.47,
+          "pwm_mean": -220.9,
+          "encoder_delta": -21041,
+          "expected_counts": 19909.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RL": {
+          "target_rpm": -60.0,
+          "rpm_mean": -61.39,
+          "rpm_stdev": 3.05,
+          "rpm_samples": 38,
+          "esp_raw_mean": -61.43,
+          "pwm_mean": -230.7,
+          "encoder_delta": -21429,
+          "expected_counts": 20277.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "RR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          0.0,
+          -60.0,
+          -60.0,
+          0.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "forward_right": {
+      "name": "forward_right",
+      "target_rpm": [
+        60.0,
+        0.0,
+        0.0,
+        60.0
+      ],
+      "duration_s": 20.23,
+      "n_stm_frames": 38,
+      "n_esp_frames": 336,
+      "wheels": {
+        "FL": {
+          "target_rpm": 60.0,
+          "rpm_mean": 60.52,
+          "rpm_stdev": 1.45,
+          "rpm_samples": 38,
+          "esp_raw_mean": 60.43,
+          "pwm_mean": 219.0,
+          "encoder_delta": 20181,
+          "expected_counts": 19375.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "RL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "RR": {
+          "target_rpm": 60.0,
+          "rpm_mean": 60.5,
+          "rpm_stdev": 1.54,
+          "rpm_samples": 38,
+          "esp_raw_mean": 60.52,
+          "pwm_mean": 220.0,
+          "encoder_delta": 20210,
+          "expected_counts": 19367.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          60.0,
+          0.0,
+          0.0,
+          60.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    },
+    "reverse_left": {
+      "name": "reverse_left",
+      "target_rpm": [
+        -60.0,
+        0.0,
+        0.0,
+        -60.0
+      ],
+      "duration_s": 20.22,
+      "n_stm_frames": 38,
+      "n_esp_frames": 331,
+      "wheels": {
+        "FL": {
+          "target_rpm": -60.0,
+          "rpm_mean": -60.67,
+          "rpm_stdev": 2.07,
+          "rpm_samples": 38,
+          "esp_raw_mean": -60.56,
+          "pwm_mean": -222.0,
+          "encoder_delta": -20194,
+          "expected_counts": 19361.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        },
+        "FR": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "RL": {
+          "target_rpm": 0.0,
+          "rpm_mean": 0.0,
+          "rpm_stdev": 0.0,
+          "rpm_samples": 38,
+          "esp_raw_mean": 0.0,
+          "pwm_mean": 0.0,
+          "encoder_delta": 0,
+          "expected_counts": 0.0,
+          "glitch_delta": 0,
+          "status": "IDLE-OK"
+        },
+        "RR": {
+          "target_rpm": -60.0,
+          "rpm_mean": -60.62,
+          "rpm_stdev": 1.99,
+          "rpm_samples": 38,
+          "esp_raw_mean": -60.61,
+          "pwm_mean": -219.5,
+          "encoder_delta": -20185,
+          "expected_counts": 19353.0,
+          "glitch_delta": 0,
+          "sign_ok": true,
+          "magnitude_ok": true,
+          "stable": true,
+          "polarity_vote": 1,
+          "status": "OK"
+        }
+      },
+      "anomalies": [],
+      "n_stop_events": 0,
+      "stop_events": [],
+      "target_rpm_echo": [
+        [
+          -60.0,
+          0.0,
+          0.0,
+          -60.0
+        ]
+      ],
+      "window_mode": [
+        1
+      ],
+      "window_safety_stop": [
+        0
+      ],
+      "window_link_ok": [
+        1
+      ],
+      "window_pid_enabled": [
+        1
+      ],
+      "window_control_kind": [
+        3
+      ]
+    }
+  },
+  "probes": {},
+  "polarity_verdict": {
+    "FL": {
+      "assumed": 1,
+      "votes_for": 6,
+      "votes_against": 0,
+      "consistent": true
+    },
+    "FR": {
+      "assumed": 1,
+      "votes_for": 6,
+      "votes_against": 0,
+      "consistent": true
+    },
+    "RL": {
+      "assumed": 1,
+      "votes_for": 6,
+      "votes_against": 0,
+      "consistent": true
+    },
+    "RR": {
+      "assumed": 1,
+      "votes_for": 6,
+      "votes_against": 0,
+      "consistent": true
+    }
+  },
+  "trim_suggestion": {
+    "relative_error": [
+      0.003,
+      0.0029,
+      -0.0017,
+      -0.0041
+    ],
+    "trim_current": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "trim_delta": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "trim_suggested": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "note": "report-only; apply via TRIM,<fl>,<fr>,<rl>,<rr> after review"
+  },
+  "anomalies": [],
+  "n_anomalies": 0,
+  "stop_events_all": [
+    {
+      "t": 9416.49,
+      "mode": 0,
+      "safety_stop": 1,
+      "link_ok": 1
+    },
+    {
+      "t": 9416.997,
+      "mode": 1,
+      "safety_stop": 0,
+      "link_ok": 1
+    },
+    {
+      "t": 9625.962,
+      "mode": 0,
+      "safety_stop": 1,
+      "link_ok": 1
+    }
+  ],
+  "tx": [
+    "[both] MODE,MANUAL",
+    "[stm32] WHEELRPM,MANUAL,60.0,60.0,60.0,60.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,-60.0,-60.0,-60.0,-60.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,-60.0,60.0,60.0,-60.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,60.0,-60.0,-60.0,60.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,60.0,60.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,-60.0,-60.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,60.0,0.0,0.0,60.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[stm32] WHEELRPM,MANUAL,-60.0,0.0,0.0,-60.0",
+    "[stm32] WHEELRPM,MANUAL,0.0,0.0,0.0,0.0",
+    "[both] STOP"
+  ]
+}

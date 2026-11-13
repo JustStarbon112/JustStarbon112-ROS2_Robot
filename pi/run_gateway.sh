@@ -83,6 +83,7 @@ exec docker run --name "$container_name" \
   -v /dev/input:/dev/input \
   -e ROS_DOMAIN_ID=17 \
   -e ROS_LOCALHOST_ONLY=0 \
+  -e ROS_DISCOVERY_SERVER="${MECANUM_DISCOVERY_SERVER:-10.200.0.1:11812}" \
   -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds/pi.xml \
   -v "$project_dir/src/mecanum_robot/config:/robot_config:ro" \
   -v "$project_dir/tools/fastdds:/fastdds:ro" \

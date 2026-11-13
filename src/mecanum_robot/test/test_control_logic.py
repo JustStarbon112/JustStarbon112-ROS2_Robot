@@ -137,17 +137,17 @@ def test_open_loop_floor_deadband_keeps_dashboard_slider_minimum():
 
 
 def test_open_loop_floor_deadband_cleans_teleop_diagonal_residual():
-    # Forward + strafe-right with the shipped scales (vx 0.22, strafe 0.22).
-    # With the corrected lateral sign, FR/RL are the active forward-right
-    # diagonal while FL/RR only carry the small residual that the firmware
-    # floor used to spin up to ~44 RPM.
+    # Forward + strafe-right (ROS vy < 0) with the shipped scales. FL/RR are
+    # the active forward-right diagonal (robot log 2026-11-14: vx 0.168,
+    # vy -0.185 -> FL/FR/RL/RR 60/-2.9/-2.9/60) while FR/RL only carry the
+    # small residual that the firmware floor used to spin up to ~44 RPM.
     rpm = body_to_wheel_rpm(0.22, -0.16, 0.0, 0.237958, 0.209557, 0.04, 60.0)
-    assert rpm[1] > 50.0 and rpm[2] > 50.0          # active pair keeps full speed
-    assert 0.0 < rpm[0] < 23.5 and 0.0 < rpm[3] < 23.5  # residual before fix
+    assert rpm[0] > 50.0 and rpm[3] > 50.0          # active pair keeps full speed
+    assert 0.0 < rpm[1] < 23.5 and 0.0 < rpm[2] < 23.5  # residual before fix
     cleaned = apply_open_loop_floor_deadband(rpm, 60.0)
-    assert cleaned[1] == pytest.approx(rpm[1])
-    assert cleaned[2] == pytest.approx(rpm[2])
-    assert cleaned[0] == 0.0 and cleaned[3] == 0.0
+    assert cleaned[0] == pytest.approx(rpm[0])
+    assert cleaned[3] == pytest.approx(rpm[3])
+    assert cleaned[1] == 0.0 and cleaned[2] == 0.0
 
 
 def test_open_loop_floor_deadband_tolerates_bad_input():

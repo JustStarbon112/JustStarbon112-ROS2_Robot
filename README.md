@@ -266,6 +266,34 @@ Thiết bị được ghi nhận ở lần kiểm tra trước trên Pi (không 
 - `/dev/serial0`: GPIO UART dùng cho STM32 PA9/PA10.
 - `/dev/i2c-1`: ICM-20948 địa chỉ `0x68` sau khi bật `dtparam=i2c_arm=on` và reboot.
 
+## Hiệu chuẩn camera↔LiDAR (không cần checkerboard, không thao tác trong app)
+
+Đã hiệu chuẩn sẵn ngày 2026-11-14 (ADR-014) — dashboard **không có nút hiệu chuẩn**, chỉ cần bật
+“Hiển thị điểm LiDAR lên ảnh” để xem chấm LiDAR chồng lên ảnh camera.
+
+| Đại lượng | Giá trị | Đo bằng |
+|---|---|---|
+| Ống kính trước tâm quét LiDAR | 7.38 cm | LiDAR đo tấm xốp − khoảng cách ống kính→tấm 28 cm |
+| Lệch ngang | 0 cm | camera thẳng hàng trước LiDAR |
+| Tiêu cự / góc nhìn ngang | 627 px / 54.1° | LiDAR đo 2 mép một vật phẳng, ảnh cho cột 2 mép |
+| Camera xoay | +8.3° sang trái | cùng phép đo |
+
+Giá trị nằm ở `~/.config/mecanum_robot/camera_intrinsics.yaml`, `camera_lidar_extrinsics.yaml`
+(bản sao mặc định: `src/mecanum_robot/config/`). Nếu camera bị chỉnh lại góc, hiệu chuẩn lại khi
+robot đứng yên, một vật phẳng sáng ở 0.6–1.5 m với cả hai mép nằm trong ảnh:
+`python3 scripts/calibrate_camera_lidar.py --snapshot http://<gateway>:8080/snapshot --tx 0.0738 --ty 0 --write`.
+
+## Xem và sửa code bằng VS Code
+
+- **Mã nguồn chính nằm trên laptop (WSL).** Trong VS Code trên Windows cài extension **WSL**,
+  rồi `Ctrl+Shift+P` → *WSL: Connect to WSL* → *Open Folder* `/home/minhquan/DoAn_XeTuHanh_ROS2`
+  (hoặc gõ `code .` trong terminal Ubuntu tại thư mục dự án).
+- **Xem bản đang chạy trên Pi:** cài extension **Remote - SSH** → *Remote-SSH: Connect to Host…*
+  → chọn `raspberry-robot` (đã khai báo trong `C:\Users\Admin\.ssh\config`, dùng key
+  `wsl_pi_tunnel`, không cần mật khẩu) → *Open Folder* `/home/quan/DoAn_XeTuHanh_ROS2`.
+  Bản trên Pi bị `scripts/deploy_to_pi.sh` ghi đè (`rsync --delete`), nên **chỉ sửa trên laptop**
+  rồi deploy; sửa trực tiếp trên Pi sẽ mất ở lần deploy sau.
+
 ## Thông số cơ khí
 
 - Khối lượng toàn xe: 4,6 kg.

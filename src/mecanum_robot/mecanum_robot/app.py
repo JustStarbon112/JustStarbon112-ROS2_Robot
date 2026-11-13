@@ -11,6 +11,8 @@ import tempfile
 import threading
 import time
 
+import yaml
+
 
 def _apply_stable_graphics_env() -> None:
     """Dùng llvmpipe (phần mềm) cho Qt/RViz khi chạy trong WSLg.
@@ -535,6 +537,31 @@ def main(args=None):
         else:
             launch_file = "desktop.launch.py" if slam_available else "laptop.launch.py"
         labview_args = ""
+        camera_tf_args = ""
+        if os.environ.get("MECANUM_CAMERA_TF", "0") == "1":
+            pose_file = Path(get_package_share_directory("mecanum_robot")) / "config" / "camera_lidar_extrinsics.yaml"
+            try:
+                pose_data = yaml.safe_load(pose_file.read_text(encoding="utf-8")) or {}
+                pose = pose_data["camera_pose_base_link"]
+                if pose_data.get("calibration_valid") is not True:
+                    raise ValueError("calibration_valid is false")
+                if pose.get("parent_frame") != "base_link" or pose.get("child_frame") != "camera_link":
+                    raise ValueError("expected base_link → camera_link pose")
+                xyz = [float(v) for v in pose["xyz_m"]]
+                rpy = [float(v) for v in pose["rpy_rad"]]
+                if len(xyz) != 3 or len(rpy) != 3:
+                    raise ValueError("xyz_m/rpy_rad must each have three values")
+                if not all(__import__("math").isfinite(v) for v in xyz + rpy):
+                    raise ValueError("pose contains non-finite values")
+                camera_tf_args = (
+                    " camera_tf:=true"
+                    f" camera_xyz:={shlex.quote(' '.join(map(str, xyz)))}"
+                    f" camera_rpy:={shlex.quote(' '.join(map(str, rpy)))}"
+                )
+            except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+                raise RuntimeError(
+                    f"MECANUM_CAMERA_TF=1 requires a valid measured camera pose in {pose_file}: {exc}"
+                ) from exc
         # Remote hardware is the normal operating mode.  Keep the Pi gateway
         # available automatically.  A running container is not sufficient:
         # when the Pi boots before the laptop tunnel, Fast DDS participants can
@@ -543,7 +570,10 @@ def main(args=None):
         # ROS nodes, so all participants join the same discovery server.
         auto_start_pi = os.environ.get("MECANUM_AUTO_START_PI", "1") == "1"
         if hardware_mode == "remote" and auto_start_pi:
-            pi_host = os.environ.get("MECANUM_PI_HOST", "quan@192.168.137.67")
+            # SSH administration and gateway recovery must use the stable
+            # layer-3 tunnel. The Pi Wi-Fi address is reachable only through
+            # Windows/portproxy from WSL and is reserved for the camera plane.
+            pi_host = os.environ.get("MECANUM_PI_HOST", "quan@10.200.0.2")
             os.environ.setdefault("MECANUM_PI_IP", pi_host.rsplit("@", 1)[-1])
             pi_workspace = os.environ.get("MECANUM_PI_WORKSPACE", "/home/quan/DoAn_XeTuHanh_ROS2")
             discovery_endpoint = os.environ.get(
@@ -760,7 +790,7 @@ def main(args=None):
         command = (
             "source /opt/ros/humble/setup.bash && "
             f"source '{setup_file}' && "
-            f"ros2 launch mecanum_robot {launch_file}{labview_args}"
+            f"ros2 launch mecanum_robot {launch_file}{labview_args}{camera_tf_args}"
         )
         bringup = subprocess.Popen(
             ["/bin/bash", "-lc", command],

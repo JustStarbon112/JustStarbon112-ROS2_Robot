@@ -1,0 +1,16 @@
+# Camera-LiDAR fusion is opt-in. No image is published over ROS/DDS.
+# Enabled 2026-11-12 after the first LiDAR-measured calibration
+# (docs/ADR-005).  Set enabled: false to fall back to "WAITING_CALIBRATION".
+enabled: true
+overlay_enabled: true
+camera_stream_url: ""  # Dashboard uses MECANUM_CAMERA_URL/default_camera_stream_url().
+calibration:
+  intrinsics_file: camera_intrinsics.yaml
+  extrinsics_file: camera_lidar_extrinsics.yaml
+pairing:
+  maximum_pair_time_difference_s: 0.20
+  maximum_frame_age_s: 0.70
+  maximum_scan_age_s: 0.50
+processing_rate_hz: 5.0
+distance_color_min_m: 0.20
+distance_color_max_m: 4.00

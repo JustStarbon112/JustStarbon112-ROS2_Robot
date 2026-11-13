@@ -10,7 +10,8 @@ Windows 192.168.137.1 ──Wi-Fi── Raspberry Pi 192.168.137.67
         │  (Windows Mobile Hotspot)            │
         │                                      │ ESP32 + STM32 + IMU + camera + LiDAR
         │                                      ▼
-        └── netsh portproxy 172.26.128.1:2222 ─┐
+        ├── netsh portproxy 172.26.128.1:2222 ─┐  SSH bootstrap
+        └── netsh portproxy 172.26.128.1:8080 ─┼─ camera HTTP only
                                                 │
 WSL2 ── tun0 10.200.0.1 ⇄ 10.200.0.2 ──────────┘
         (SSH TUN, đi qua relay 127.0.0.1:2222 → Windows ssh.exe → Pi)
@@ -40,6 +41,34 @@ thì ESP32/STM32 sẽ OFFLINE trên dashboard.
 
 File nguồn nằm trong `tools/systemd/` của repo này.
 
+### Địa chỉ Wi‑Fi của Pi và luồng video
+
+Tunnel dùng `10.200.0.2` để kiểm tra tunnel và DDS. WSL2 NAT không thể truy cập
+ổn định trực tiếp mạng hotspot của Windows; vì vậy route SSH quản trị tới
+`192.168.137.67/32` được đặt qua `tun0`, còn HTTP camera được chuyển riêng qua
+Windows portproxy `<WSL Windows gateway>:8080` → Pi `192.168.137.67:8080` trên Wi‑Fi.
+Video không đi qua `tun0`. `pi-tunnel-run.sh` khôi phục route SSH sau mỗi lần
+tạo lại tunnel; keepalive kiểm tra đầu tunnel `10.200.0.2:22`.
+
+Video được phục vụ bởi `pi/mecanum-media.service` tại `Pi:8080/stream` (640×480,
+tối đa 10 fps). Dashboard tự kết nối qua `http://<WSL Windows gateway>:8080/stream`;
+worker giữ đúng frame mới nhất và ảnh không được publish qua ROS/DDS. Installer
+cũng yêu cầu một snapshot thành công qua portproxy trước khi báo cài đặt xong.
+Nếu đổi địa chỉ Pi, đặt `MECANUM_PI_HOST`/`MECANUM_CAMERA_URL` tương ứng rồi cài lại.
+
+Để cài/cập nhật, dừng `app.py` rồi chạy trong WSL:
+
+```bash
+cd ~/DoAn_XeTuHanh_ROS2
+./scripts/install_camera_media.sh
+```
+
+Script tự build dashboard, chép và bật service trên Pi (sudo sẽ hỏi trên Pi), cài script
+tunnel mới vào WSL, khởi động lại tunnel và kiểm tra route SSH/DDS; sau đó mới cấu hình
+Windows portproxy/firewall qua UAC và kiểm tra camera snapshot. Lỗi cấu hình camera không
+ngăn tunnel route được cập nhật trước đó.
+Sau bước cài một lần này, khởi động như thường lệ bằng `python3 app.py`.
+
 ## DDS qua tunnel — FastDDS Discovery Server
 
 Tunnel SSH **không mang multicast**. Discovery mặc định của ROS 2 dựa vào
@@ -60,7 +89,13 @@ Laptop và Pi cùng kết nối tới server qua `tun0`; Fast DDS được giớ
 
 `app.py` xác nhận tunnel Pi, systemd service và UDP socket trước khi mở
 dashboard. `pi-tunnel-keepalive.timer` cũng giám sát cả SSH tunnel lẫn Discovery
-Server; TCP SSH còn sống một mình không được coi là ROS đã khỏe. Cấu hình cũ
+Server; TCP SSH còn sống một mình không được coi là ROS đã khỏe. Route quản trị
+Pi `192.168.137.67/32` được tạo bởi `pi-tunnel-run.sh` sau khi `tun0` lên. Nếu
+`ip route get 192.168.137.67` chọn `eth0` thay vì `tun0`, source mới chưa được cài
+hoặc tunnel chưa được dựng lại. App và installer mặc định SSH tới `quan@10.200.0.2`;
+camera proxy vẫn dùng địa chỉ Wi‑Fi của Pi. `MECANUM_PI_HOST=...` chỉ có hiệu lực cho
+một lệnh shell nếu không export, nên phải đặt riêng cho installer và app khi override.
+Cấu hình cũ
 FastDDS trên `0.0.0.0:11811` đã được thay bằng endpoint cố định ở trên. `fastdds-discovery.service` được ràng buộc với `pi-tunnel.service`: nếu SSH tunnel reconnect và thay `tun0`, discovery server cũng khởi động lại để tránh giữ socket gắn với interface cũ. Watchdog IMU bỏ qua các đợt ping lỗi ngắn và chỉ xác nhận tunnel down sau 4 lần lỗi liên tiếp (tối thiểu 20 giây). Nếu bạn chạy node bằng tay:
 
 ```bash

@@ -2,16 +2,18 @@ import os
 import json
 import yaml
 import cv2
+import numpy as np
 import math
 import signal
 import subprocess
 import time
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from PyQt5.QtCore import QEvent, Qt, QProcess, QTimer, QRectF, QPointF, pyqtSignal
+from PyQt5.QtCore import QEvent, Qt, QProcess, QTimer, QRectF, QPointF, QThread, pyqtSignal
 from PyQt5.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QBrush, QPainterPath, QPolygonF, QFont
 from PyQt5.QtWidgets import (
     QComboBox,
@@ -45,6 +47,16 @@ from PyQt5.QtWidgets import (
 from ament_index_python.packages import get_package_share_directory
 
 from .ros_bridge import DashboardRosNode
+from .http_mjpeg_camera import HttpMjpegCamera
+from .camera_lidar_fusion import (
+    load_calibration,
+    resolve_calibration_path,
+    load_extrinsic,
+    make_overlay,
+    pair_scan_to_frame,
+    project_laser_points,
+    scan_to_laser_points,
+)
 from .costmap_palette import costmap_cost_rgb
 from .map_normalizer import normalize_saved_map
 from .ground_plot import GroundPlot
@@ -83,6 +95,125 @@ from .wsl_gamepad import (
 
 
 WHEELS = ("FL", "FR", "RL", "RR")
+
+
+class CameraLidarFusionWorker(QThread):
+    overlay_ready = pyqtSignal(QImage, dict)
+
+    def __init__(self, dashboard, calibration_path, extrinsic_path, settings=None, parent=None):
+        super().__init__(parent)
+        self.dashboard = dashboard
+        self.calibration_path = calibration_path
+        self.extrinsic_path = extrinsic_path
+        self.settings = settings or {}
+        self._last_sequence = -1
+        self._last_status = "FUSION_OFF"
+        self._last_processed_monotonic = None
+        self.enabled_event = threading.Event()
+
+    def run(self):
+        while not self.isInterruptionRequested():
+            if not self.enabled_event.is_set():
+                self._emit_status("FUSION_OFF")
+                self.msleep(200)
+                continue
+            camera = self.dashboard.camera_stream
+            sample = camera.latest_frame_snapshot() if camera is not None else None
+            scans = self.dashboard.ros.latest_fusion_scan()
+            if sample is None:
+                self._emit_status("WAITING_CAMERA")
+                self.msleep(200)
+                continue
+            frame, sequence, received_wall_s, received_mono = sample
+            if sequence == self._last_sequence:
+                self.msleep(100)
+                continue
+            self._last_sequence = sequence
+            pairing = self.settings.get("pairing", {})
+            if time.monotonic() - received_mono > float(pairing.get("maximum_frame_age_s", 0.7)):
+                self._emit_status("STALE_CAMERA")
+                self.msleep(100)
+                continue
+            try:
+                width, height, K, D, reprojection_error = load_calibration(self.calibration_path)
+                # Validate the measured base_link camera pose. camera_tf must
+                # have been explicitly enabled in the launch/xacro TF tree.
+                load_extrinsic(self.extrinsic_path)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._emit_status(str(exc).split(":", 1)[0], detail=str(exc))
+                self.msleep(200)
+                continue
+            if frame.width() != width or frame.height() != height:
+                self._emit_status("WAITING_CALIBRATION", detail="Resolution differs from calibrated image")
+                self.msleep(200)
+                continue
+            scan, delta = pair_scan_to_frame(received_wall_s, scans,
+                                             float(pairing.get("maximum_pair_time_difference_s", 0.20)),
+                                             float(pairing.get("maximum_scan_age_s", 0.50)),
+                                             now_wall_s=time.time())
+            if scan is None:
+                self._emit_status("WAITING_LIDAR_OR_TIME", delta_s=delta)
+                self.msleep(100)
+                continue
+            try:
+                points = scan_to_laser_points(scan)
+                T = self.dashboard.ros.fusion_transform_matrix()
+                projected = project_laser_points(points, T, K, D, width, height)
+                rgb = frame.convertToFormat(QImage.Format_RGB888)
+                raw = rgb.bits().asstring(rgb.byteCount())
+                image = np.frombuffer(raw, dtype=np.uint8).reshape((height, rgb.bytesPerLine()))[:, :width * 3].reshape((height, width, 3))
+                colors = self.settings.get("distance_color", {})
+                overlay = make_overlay(image, projected,
+                                       float(colors.get("minimum_m", 0.2)),
+                                       float(colors.get("maximum_m", 4.0)))
+                result = QImage(overlay.data, width, height, width * 3, QImage.Format_RGB888).copy()
+            except Exception as exc:  # TF lookup may wait until the static frames enter its buffer.
+                self._emit_status("WAITING_TF", detail=str(exc))
+                self.msleep(200)
+                continue
+            now_mono = time.monotonic()
+            fps = (0.0 if self._last_processed_monotonic is None else
+                   1.0 / max(1e-6, now_mono - self._last_processed_monotonic))
+            self._last_processed_monotonic = now_mono
+            self.overlay_ready.emit(result, {
+                "status": "FUSION_OK",
+                "points": len(projected),
+                "delta_s": delta,
+                "reprojection_error": reprojection_error,
+                "processing_fps": fps,
+            })
+            self.msleep(max(20, int(1000.0 / max(0.1, float(self.settings.get("processing_rate_hz", 5.0))))))
+
+    def _emit_status(self, status, **extra):
+        if status == self._last_status and not extra:
+            return
+        self._last_status = status
+        self.overlay_ready.emit(QImage(), {"status": status, **extra})
+
+
+def default_camera_stream_url() -> str:
+    configured = os.environ.get("MECANUM_CAMERA_URL", "").strip()
+    if configured:
+        return configured
+    # WSL2 NAT cannot route directly to the Windows-hosted Pi subnet. The
+    # installer exposes Pi:8080 on WSL's Windows gateway; keep MJPEG off tun0.
+    try:
+        route = subprocess.run(
+            ["ip", "-4", "route", "show", "default"],
+            capture_output=True,
+            text=True,
+            timeout=1.0,
+            check=False,
+        )
+        fields = route.stdout.split()
+        if route.returncode == 0 and "via" in fields:
+            gateway = fields[fields.index("via") + 1]
+            return f"http://{gateway}:8080/stream"
+    except (OSError, subprocess.SubprocessError, IndexError):
+        pass
+    return "http://192.168.137.67:8080/stream"
+
+
 PWM_OPERATIONAL_MIN = 100
 PWM_OPERATIONAL_MAX = 200
 PWM_MANUAL_MAX = 255
@@ -1271,7 +1402,9 @@ class Dashboard(QMainWindow):
         self.move(0, 0)
         self.setMinimumSize(900, 700)
         self.mode = "STOP"
-        self.last_image = QImage()
+        self.camera_stream = None
+        self._fusion_overlay_image = None
+        self._fusion_frame_count = 0
         self.vehicle_fields: Dict[str, QDoubleSpinBox] = {}
         self.pid_fields: Dict[str, QDoubleSpinBox] = {}
         self.sensor_fields: Dict[str, List[QDoubleSpinBox]] = {}
@@ -1330,7 +1463,6 @@ class Dashboard(QMainWindow):
         self.ros.signals.esp32.connect(self.update_esp32)
         self.ros.signals.stm32.connect(self.update_stm32)
         self.ros.signals.gateway.connect(self.update_gateway)
-        self.ros.signals.camera.connect(self.update_camera)
         self.ros.signals.pose.connect(self.update_pose)
         self.ros.signals.imu.connect(self.update_imu)
         self.ros.signals.gamepad.connect(self.update_gamepad)
@@ -1347,7 +1479,36 @@ class Dashboard(QMainWindow):
         self.normalized_map_timer.setInterval(250)
         self.normalized_map_timer.timeout.connect(self._refresh_normalized_map_visibility)
         self.normalized_map_timer.start()
+        self.camera_refresh_timer = QTimer(self)
+        self.camera_refresh_timer.setInterval(100)
+        self.camera_refresh_timer.timeout.connect(self._refresh_camera_frame)
+        self.camera_refresh_timer.start()
+        package_share = Path(get_package_share_directory("mecanum_robot"))
+        fusion_config_path = package_share / "config" / "camera_lidar_fusion.yaml"
+        fusion_config = yaml.safe_load(fusion_config_path.read_text(encoding="utf-8")) or {}
+        fusion_paths = fusion_config.get("calibration", {})
+        self.fusion_worker = CameraLidarFusionWorker(
+            self,
+            resolve_calibration_path(
+                str(fusion_config_path), fusion_paths.get("intrinsics_file"),
+                "camera_intrinsics.yaml",
+            ),
+            resolve_calibration_path(
+                str(fusion_config_path), fusion_paths.get("extrinsics_file"),
+                "camera_lidar_extrinsics.yaml",
+            ),
+            {**fusion_config.get("pairing", {}),
+             "processing_rate_hz": fusion_config.get("processing_rate_hz", 5.0),
+             "distance_color": {
+                 "minimum_m": fusion_config.get("distance_color_min_m", 0.2),
+                 "maximum_m": fusion_config.get("distance_color_max_m", 4.0),
+             }},
+            self,
+        )
+        self.fusion_worker.overlay_ready.connect(self.update_fusion_overlay)
+        self.fusion_worker.start()
         self.load_slam_nav2_config()
+        self.connect_camera_stream()
         self.statusBar().showMessage("Đang chờ ROS telemetry…")
         QApplication.instance().aboutToQuit.connect(self.stop_all_navigation)
         self.motion_timer = QTimer(self)
@@ -1451,14 +1612,41 @@ class Dashboard(QMainWindow):
         left_stack_widget = QWidget()
         left_stack = QVBoxLayout(left_stack_widget)
         left_stack.setContentsMargins(0, 0, 0, 0)
-        camera_box = QGroupBox("Camera realtime — /camera/image_raw")
+        camera_box = QGroupBox("Camera realtime — HTTP trực tiếp qua Wi‑Fi (không DDS)")
         camera_layout = QVBoxLayout(camera_box)
-        self.camera_label = QLabel("Chưa nhận hình ảnh")
+        self.camera_label = QLabel("Đang kết nối camera…")
         self.camera_label.setAlignment(Qt.AlignCenter)
         self.camera_label.setMinimumSize(220, 150)
         self.camera_label.setMaximumHeight(190)
         self.camera_label.setStyleSheet("background:#111; color:#aaa")
         camera_layout.addWidget(self.camera_label, 1)
+        self.camera_status_label = QLabel("Camera tự mở khi app khởi động; ảnh đi Wi‑Fi trực tiếp.")
+        self.camera_status_label.setStyleSheet("color:#666")
+        camera_layout.addWidget(self.camera_status_label)
+        fusion_controls = QHBoxLayout()
+        self.fusion_checkbox = QCheckBox("Hiển thị điểm LiDAR lên ảnh")
+        self.fusion_checkbox.setChecked(False)
+        self.fusion_checkbox.toggled.connect(self._on_fusion_toggled)
+        fusion_controls.addWidget(self.fusion_checkbox)
+        self.fusion_status_label = QLabel("FUSION_OFF")
+        self.fusion_status_label.setWordWrap(True)
+        self.fusion_status_label.setStyleSheet("color:#666")
+        fusion_controls.addWidget(self.fusion_status_label, 1)
+        self.save_calibration_frame_button = QPushButton("Lưu ảnh calibration")
+        self.save_calibration_frame_button.clicked.connect(self.save_camera_calibration_frame)
+        fusion_controls.addWidget(self.save_calibration_frame_button)
+        camera_layout.addLayout(fusion_controls)
+        camera_url_row = QHBoxLayout()
+        self.camera_url_edit = QLineEdit(
+            default_camera_stream_url()
+        )
+        self.camera_url_edit.setPlaceholderText("http://<IP Raspberry>:8080/stream")
+        self.camera_url_edit.setToolTip(
+            "Camera tự kết nối khi mở app. Sửa URL rồi nhấn Enter để kết nối lại."
+        )
+        self.camera_url_edit.returnPressed.connect(self.connect_camera_stream)
+        camera_url_row.addWidget(self.camera_url_edit, 1)
+        camera_layout.addLayout(camera_url_row)
         camera_controls = QHBoxLayout()
         # The 3D robot window is optional: app.py starts with the dashboard
         # and the 2D map window only, and this button opens/closes it.
@@ -3219,11 +3407,97 @@ class Dashboard(QMainWindow):
         self.cal_status.setText(lines)
 
     def update_camera(self, image: QImage) -> None:
-        # The spin thread already downscaled the frame to the label size, so
-        # the GUI thread only pays for the cheap QPixmap conversion + setPixmap
-        # (no .scaled() here -- that per-frame scaling was the stutter source).
-        self.last_image = image
+        if image.isNull():
+            return
+        target = self.camera_label.size()
+        if target.width() > 1 and target.height() > 1:
+            image = image.scaled(target, Qt.KeepAspectRatio, Qt.FastTransformation)
+        self.camera_label.setText("")
         self.camera_label.setPixmap(QPixmap.fromImage(image))
+
+    def _refresh_camera_frame(self) -> None:
+        if self.camera_stream is None:
+            return
+        image = self.camera_stream.take_latest_frame()
+        if image is not None:
+            if self.fusion_checkbox.isChecked() and self._fusion_overlay_image is not None:
+                self.update_camera(self._fusion_overlay_image)
+            else:
+                self.update_camera(image)
+
+    def _on_fusion_toggled(self, enabled: bool) -> None:
+        if hasattr(self, "fusion_worker"):
+            if enabled:
+                self.fusion_worker.enabled_event.set()
+            else:
+                self.fusion_worker.enabled_event.clear()
+        self._fusion_overlay_image = None
+        if hasattr(self, "fusion_status_label"):
+            self.fusion_status_label.setText("Đang chờ calibration và cảm biến" if enabled else "FUSION_OFF")
+
+    def update_fusion_overlay(self, image: QImage, status: dict) -> None:
+        state = status.get("status", "UNKNOWN")
+        if not image.isNull():
+            self._fusion_overlay_image = image.copy()
+            if self.fusion_checkbox.isChecked():
+                self.update_camera(self._fusion_overlay_image)
+        delta = status.get("delta_s")
+        detail = status.get("detail")
+        parts = [state]
+        if "points" in status:
+            parts.append(f"điểm={status['points']}")
+        if "processing_fps" in status:
+            parts.append(f"fusion={float(status['processing_fps']):.1f} Hz")
+        if delta is not None:
+            parts.append(f"Δt={float(delta) * 1000:+.0f} ms (ước lượng theo lúc nhận frame)")
+        if detail:
+            parts.append(str(detail))
+        self.fusion_status_label.setText(" · ".join(parts))
+
+    def save_camera_calibration_frame(self) -> None:
+        stream = self.camera_stream
+        sample = stream.latest_frame_snapshot() if stream is not None else None
+        if sample is None:
+            self.fusion_status_label.setText("Không có frame camera để lưu")
+            return
+        folder = Path.home() / "mecanum_camera_calibration"
+        folder.mkdir(parents=True, exist_ok=True)
+        self._fusion_frame_count += 1
+        path = folder / f"frame_{time.time_ns()}_{self._fusion_frame_count:03d}.png"
+        if not sample[0].save(str(path), "PNG"):
+            self.fusion_status_label.setText("Không lưu được ảnh calibration")
+            return
+        self.fusion_status_label.setText(
+            f"Đã lưu {path.name} ({sample[0].width()}×{sample[0].height()}); "
+            "di chuyển checkerboard trước mỗi lần chụp"
+        )
+
+    def connect_camera_stream(self) -> None:
+        """Read the camera from the Wi-Fi media endpoint, never from DDS."""
+        url = self.camera_url_edit.text().strip()
+        if self.camera_stream is not None:
+            old_stream = self.camera_stream
+            old_stream.requestInterruption()
+            if not old_stream.wait(3500):
+                self.camera_status_label.setText("Đang chờ đóng kết nối camera cũ…")
+                return
+            self.camera_stream = None
+            old_stream.deleteLater()
+        self.camera_label.clear()
+        self.camera_label.setText("Đang kết nối camera…")
+        self.camera_status_label.setText(f"Đang mở {url}")
+        stream = HttpMjpegCamera(url, self)
+        stream.status_changed.connect(self.update_camera_status)
+        self.camera_stream = stream
+        stream.start()
+
+    def update_camera_status(self, message: str, connected: bool) -> None:
+        color = "#1b5e20" if connected else "#8b0000"
+        self.camera_status_label.setStyleSheet(f"color:{color}; font-weight:600")
+        self.camera_status_label.setText(message)
+        if not connected:
+            self.camera_label.clear()
+            self.camera_label.setText(message)
 
     def update_pose(self, pose: dict) -> None:
         if pose.get("frame_id") == "map":
@@ -3396,16 +3670,6 @@ class Dashboard(QMainWindow):
         )
         temperature = data.get("temperature_c")
         self.imu_temperature.setText("-- °C" if temperature is None else f"{float(temperature):.1f} °C")
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        # Tell the ROS spin thread the new label size so it downscales each
-        # frame to match.  Written from the GUI thread; read on the spin thread
-        # (plain tuple, safe under the GIL).
-        size = self.camera_label.size()
-        self.ros.camera_view_size = (max(size.width(), 1), max(size.height(), 1))
-        if not self.last_image.isNull():
-            self.update_camera(self.last_image)
 
     def reset_pose_origin(self) -> None:
         from std_msgs.msg import String
@@ -5209,6 +5473,12 @@ class Dashboard(QMainWindow):
         self.statusBar().showMessage(f"Đang lưu occupancy map vào {target}…", 7000)
 
     def closeEvent(self, event) -> None:
+        if hasattr(self, "fusion_worker") and self.fusion_worker.isRunning():
+            self.fusion_worker.requestInterruption()
+            self.fusion_worker.wait(2500)
+        if self.camera_stream is not None:
+            self.camera_stream.requestInterruption()
+            self.camera_stream.wait(3500)
         self.ros.send_gamepad(False)
         self.ros.send_command("both", "STOP")
         self.ros.send_twist(0.0, 0.0, 0.0)

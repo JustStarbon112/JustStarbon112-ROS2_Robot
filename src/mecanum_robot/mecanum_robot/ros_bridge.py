@@ -1,21 +1,22 @@
 import json
 import math
 import copy
+from collections import deque
+import threading
 import time
+
+import numpy as np
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
 from robot_localization.srv import SetPose
-from PyQt5.QtCore import Qt, QObject, pyqtSignal
-from PyQt5.QtGui import QImage
+from PyQt5.QtCore import QObject, pyqtSignal
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import CompressedImage, Imu, Temperature
-import cv2
-import numpy as np
+from sensor_msgs.msg import Imu, LaserScan, Temperature
 from std_msgs.msg import Bool, Float32, Float32MultiArray, Int32, String
 from visualization_msgs.msg import Marker, MarkerArray
 import rclpy
@@ -27,14 +28,13 @@ from .control_logic import (
     merge_gateway_status,
     synthesize_links_from_raw,
 )
-from .qos import CAMERA_QOS, COMMAND_QOS, ENCODER_QOS, SENSOR_QOS, STATE_QOS
+from .qos import COMMAND_QOS, ENCODER_QOS, SENSOR_QOS, STATE_QOS
 
 
 class RosSignals(QObject):
     esp32 = pyqtSignal(dict)
     stm32 = pyqtSignal(dict)
     gateway = pyqtSignal(dict)
-    camera = pyqtSignal(QImage)
     pose = pyqtSignal(dict)
     imu = pyqtSignal(dict)
     gamepad = pyqtSignal(dict)
@@ -125,13 +125,10 @@ class DashboardRosNode(Node):
         self.set_control_mode("STOP")
         self.set_mit_enabled(False)
         self.last_ui_emit = {}
-        # The GUI writes the camera label's pixel size here (it lives on the Qt
-        # main thread).  The spin thread reads it to downscale each frame BEFORE
-        # emitting, so the expensive QImage.scaled() never runs on the GUI
-        # thread -- that per-frame scaling under WSLg/llvmpipe is what froze
-        # the dashboard during mapping.  A plain int-tuple write/read is safe
-        # under the GIL.
-        self.camera_view_size = (0, 0)
+        # Fusion reads a single immutable scan snapshot. The ROS callback only
+        # copies scalar metadata/ranges; projection is done off the executor.
+        self._fusion_scan_lock = threading.Lock()
+        self._fusion_scan_snapshots = deque(maxlen=5)
         self.last_imu_received = 0.0
         self.imu_rate_hz = 0.0
         self.imu_temperature_c = None
@@ -161,8 +158,8 @@ class DashboardRosNode(Node):
         self.create_subscription(String, "/robot/bridge/stm32/rx", self.on_stm32_raw, SENSOR_QOS)
         self.create_subscription(String, "/robot/hardware/status", self.on_hardware_status, SENSOR_QOS)
         self.create_subscription(String, "/robot/gamepad/status", self.on_gamepad, SENSOR_QOS)
-        self.create_subscription(CompressedImage, "/camera/image_raw/compressed", self.on_camera, CAMERA_QOS)
         self.create_subscription(Odometry, "/odom", self.on_odom, SENSOR_QOS)
+        self.create_subscription(LaserScan, "/scan/local", self.on_fusion_scan, SENSOR_QOS)
         # Stream map-frame Nav2 data to the dashboard's normalized map canvas.
         # Keep the GUI as a view only: planning and obstacle marking still use
         # the original OccupancyGrid topics owned by Nav2.
@@ -229,7 +226,6 @@ class DashboardRosNode(Node):
         # repositions the chassis.  start_slam() and reset_pose_origin() both
         # call reset_ekf_pose() so the map always anchors at the odom origin.
         self.ekf_set_pose_client = self.create_client(SetPose, "/ekf_filter_node/set_pose")
-
         # Ground panel iconography follows the MAP frame, not raw odom.
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
@@ -237,6 +233,43 @@ class DashboardRosNode(Node):
         self.create_timer(0.15, self.emit_map_pose)
         self.create_timer(0.5, self.emit_nav2_ready)
         self.create_timer(0.25, self.emit_gateway)
+
+    def on_fusion_scan(self, msg: LaserScan) -> None:
+        stamp_s = float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
+        snapshot = {
+            "frame_id": str(msg.header.frame_id),
+            "stamp_s": stamp_s,
+            "angle_min": float(msg.angle_min),
+            "angle_increment": float(msg.angle_increment),
+            "time_increment": float(msg.time_increment),
+            "scan_time": float(msg.scan_time),
+            "range_min": float(msg.range_min),
+            "range_max": float(msg.range_max),
+            "ranges": tuple(float(value) for value in msg.ranges),
+            "received_monotonic": time.monotonic(),
+        }
+        with self._fusion_scan_lock:
+            self._fusion_scan_snapshots.append(snapshot)
+
+    def latest_fusion_scan(self):
+        with self._fusion_scan_lock:
+            return tuple(self._fusion_scan_snapshots)
+
+    def fusion_transform_matrix(self) -> np.ndarray:
+        """Return latest TF target camera optical frame, source laser."""
+        transform = self.tf_buffer.lookup_transform(
+            "camera_optical_frame", "laser", rclpy.time.Time()
+        ).transform
+        t, q = transform.translation, transform.rotation
+        x, y, z, w = q.x, q.y, q.z, q.w
+        matrix = np.eye(4, dtype=np.float64)
+        matrix[:3, :3] = [
+            [1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w)],
+            [2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w)],
+            [2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y)],
+        ]
+        matrix[:3, 3] = [t.x, t.y, t.z]
+        return matrix
 
     def on_nav_action_status(self, action_name: str, message: GoalStatusArray) -> None:
         active_states = {
@@ -475,31 +508,6 @@ class DashboardRosNode(Node):
         # flip the indicators back to OFFLINE instead of freezing on the last
         # good frame.
         self.signals.gateway.emit(merged)
-
-    def on_camera(self, message: CompressedImage) -> None:
-        # 15 Hz is plenty for a tele-op view and halves both the spin-thread
-        # decode cost and the GUI-thread repaint cost versus the old 30 Hz.
-        # The depth-1 QoS queue drops stale frames instead of building latency.
-        if not self.ui_due("camera", 1.0 / 15.0):
-            return
-        try:
-            frame = cv2.imdecode(np.frombuffer(message.data, dtype=np.uint8), cv2.IMREAD_COLOR)
-            if frame is None:
-                raise ValueError("JPEG không hợp lệ")
-            frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            height, width, channels = frame.shape
-            image = QImage(frame.data, width, height, channels * width, QImage.Format_RGB888).copy()
-            # Downscale HERE, on the spin thread, so the Qt main loop only ever
-            # does the cheap QPixmap.fromImage() + setPixmap().  Scaling a big
-            # frame on the GUI thread every tick is what caused the stutter.
-            view_w, view_h = self.camera_view_size
-            if view_w > 0 and view_h > 0 and (width > view_w or height > view_h):
-                image = image.scaled(
-                    view_w, view_h, Qt.KeepAspectRatio, Qt.FastTransformation
-                )
-            self.signals.camera.emit(image)
-        except Exception as exc:
-            self.signals.error.emit(f"Camera: {exc}")
 
     def emit_map_pose(self) -> None:
         """Publish robot pose and its frame; map overlays require AMCL/SLAM TF."""

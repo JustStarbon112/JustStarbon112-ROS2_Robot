@@ -7,6 +7,9 @@
        not a dimension extracted from mica2d.DXF. -->
   <xacro:arg name="chassis_thickness" default="0.003"/>
   <xacro:arg name="wheel_width" default="0.037"/>
+  <xacro:arg name="camera_tf" default="false"/>
+  <xacro:arg name="camera_xyz" default=""/>
+  <xacro:arg name="camera_rpy" default=""/>
   <!-- Restore the detailed centered SolidWorks assembly by default. Its body
        mesh has the four exact CAD wheel components split out for animation. -->
   <xacro:arg name="use_complete_cad_visual" default="true"/>
@@ -194,10 +197,8 @@
     <origin xyz="0.1028 0 0.1800506" rpy="0 0 0"/>
   </joint>
 
-  <!-- The USB camera is a tier-2 device.  Its frame was removed from the TF
-       tree so only the sensors the operator has to identify stay visible
-       (lidar, MPU, four wheel markers).  The camera node therefore stamps its
-       images with base_link (see config/robot.yaml). -->
+  <!-- No camera frame exists in the default tree. Enable only after measuring
+       the mechanical optical-center pose; RGB still travels over HTTP only. -->
 
   <!-- MPU6050 marker.  The board sits on the top of tier 3, exactly at the
        robot's centre (CAD shows the small parts at CAD x ~ -9 mm, y ~ 0,
@@ -221,6 +222,26 @@
          Y = left, Z = up). -->
     <origin xyz="0 0 0.138" rpy="0 0 0"/>
   </joint>
+
+  <xacro:if value="$(arg camera_tf)">
+    <link name="camera_link"/>
+    <joint name="camera_joint" type="fixed">
+      <parent link="base_link"/><child link="camera_link"/>
+      <origin xyz="$(arg camera_xyz)" rpy="$(arg camera_rpy)"/>
+    </joint>
+    <link name="camera_optical_frame"/>
+    <joint name="camera_optical_joint" type="fixed">
+      <parent link="camera_link"/><child link="camera_optical_frame"/>
+      <!-- camera_link: X forward/Y left/Z up; optical: X right/Y down/Z forward.
+           REP-103 camera_link (X fwd, Y left, Z up) -> optical (X right, Y down,
+           Z fwd) is the fixed rpy (-pi/2, 0, -pi/2).  The previous value
+           (+pi/2, 0, +pi/2) maps optical +X to link +Y and optical +Y to link
+           +Z, i.e. it rotated the projected cloud 180 deg in the image plane.
+           Verified numerically against the transform used by
+           test_camera_lidar_fusion (laser +X -> optical +Z, laser +Y -> optical -X). -->
+      <origin xyz="0 0 0" rpy="-1.57079632679 0 -1.57079632679"/>
+    </joint>
+  </xacro:if>
 
   <!-- The four ultrasonic stations are tier-2 devices and their frames were
        removed together with the camera frame: the TF tree now only carries

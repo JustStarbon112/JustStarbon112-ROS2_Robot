@@ -63,7 +63,7 @@ Thứ tự ưu tiên, mỗi bước thử ~2 phút:
 ## 5. Sau khi camera ra frame
 
 Chỉ khi đó mới làm Phase 1 (media plane):
-`ustreamer --device=/dev/video0 --format=MJPEG --resolution=640x480 --fps=15 --port=8080`
+`ustreamer --device=/dev/video0 --format=JPEG --resolution=640x480 --desired-fps=10 --encoder=NOOP --port=8080`
 chạy bằng systemd `mecanum-media.service`, xem `docs/PLAN_CAMERA_LIDAR_AI.md` mục Phase 1.
 
 **Không** bật lại `camera_node` của ROS — nó publish ảnh qua DDS (RELIABLE) và sẽ

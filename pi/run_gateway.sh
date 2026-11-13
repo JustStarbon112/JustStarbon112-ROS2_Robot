@@ -56,6 +56,17 @@ fi
 # Remove only this project's stale container from an earlier interrupted run.
 docker rm -f "$container_name" >/dev/null 2>&1 || true
 
+# Host networking + exclusive USB/UART devices mean only ONE gateway may run.
+# A leftover test container (e.g. mecanum_peers_test) silently steals the
+# ESP32/STM32 serial ports and the MIT port 8765, which shows up as bogus
+# "ESP32 telemetry chưa hợp lệ" loops and a crash-looping mit_control_server.
+for cid in $(docker ps -aq --filter "ancestor=$image_name"); do
+  other_name="$(docker inspect -f '{{.Name}}' "$cid" | sed 's#^/##')"
+  [[ "$other_name" == "$container_name" ]] && continue
+  echo "WARNING: xoá gateway trùng '$other_name' (host network + USB là tài nguyên độc quyền)." >&2
+  docker rm -f "$cid" >/dev/null 2>&1 || true
+done
+
 exec docker run --name "$container_name" \
   --restart unless-stopped \
   --network host \
@@ -72,7 +83,6 @@ exec docker run --name "$container_name" \
   -v /dev/input:/dev/input \
   -e ROS_DOMAIN_ID=17 \
   -e ROS_LOCALHOST_ONLY=0 \
-  -e ROS_DISCOVERY_SERVER="${MECANUM_DISCOVERY_SERVER:-10.200.0.1:11812}" \
   -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds/pi.xml \
   -v "$project_dir/src/mecanum_robot/config:/robot_config:ro" \
   -v "$project_dir/tools/fastdds:/fastdds:ro" \

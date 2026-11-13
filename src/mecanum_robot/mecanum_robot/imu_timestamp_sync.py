@@ -32,7 +32,10 @@ class ImuTimestampSync(Node):
             int(source.header.stamp.sec) * 1_000_000_000
             + int(source.header.stamp.nanosec)
         )
-        offset_s = (now.nanoseconds - source_stamp_ns) / 1_000_000_000.0
+        # This is the age/delta observed when the callback runs. It combines
+        # host clock offset with one-way transport and callback scheduling
+        # delay, so it must not be reported as a pure clock offset.
+        arrival_delta_s = (now.nanoseconds - source_stamp_ns) / 1_000_000_000.0
         local = copy.deepcopy(source)
         local.header.stamp = now.to_msg()
         self.publisher.publish(local)
@@ -40,13 +43,14 @@ class ImuTimestampSync(Node):
 
         if self.received == 1:
             self.get_logger().info(
-                "Nhận IMU; đang chuẩn hóa timestamp theo đồng hồ laptop "
-                f"(lệch nguồn→laptop khoảng {offset_s:+.3f} s)."
+                "Nhận IMU; đang chuẩn hóa timestamp theo giờ nhận trên laptop "
+                f"(delta timestamp lúc nhận {arrival_delta_s:+.3f} s; gồm cả trễ truyền/xử lý)."
             )
-        if math.isfinite(offset_s) and abs(offset_s) > 0.10:
+        if math.isfinite(arrival_delta_s) and abs(arrival_delta_s) > 0.10:
             self.get_logger().warning(
-                "Clock Pi/laptop lệch "
-                f"{offset_s:+.3f} s; Madgwick nhận bản sao IMU đã đóng dấu giờ laptop. "
+                "Mẫu IMU có delta timestamp lúc laptop nhận là "
+                f"{arrival_delta_s:+.3f} s (gồm lệch đồng hồ Pi/laptop, trễ mạng và lịch xử lý); "
+                "Madgwick nhận bản sao đóng dấu giờ laptop. "
                 "Topic /imu/data_raw gốc vẫn được giữ nguyên.",
                 throttle_duration_sec=10.0,
             )

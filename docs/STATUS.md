@@ -1,95 +1,104 @@
 # TRẠNG THÁI HIỆN TẠI
 
-> File này **rewrite mỗi lần sửa code**. Giữ dưới ~130 dòng. Lịch sử chi tiết ở `CHANGELOG.md`.
->
-> Cập nhật: **2026-11-10 16:10 · OpenCode**
-> Phase: **0 — đang làm** (camera bị chặn ở phần cứng; phần còn lại của Phase 0 đã xong)
+> Cập nhật: **2026-11-12 23:17 · OpenCode**
+> Phase: **3 — đã hiệu chuẩn camera↔LiDAR (sơ bộ) và bật overlay; chờ nghiệm thu trên robot**
 
----
-
-## 1. Đang ở đâu
+## 1. Trạng thái các phase
 
 | Phase | Nội dung | Trạng thái |
 |---|---|---|
-| **0** | Camera ra frame · LiDAR · đồng bộ giờ · dọn hệ thống | 🟡 **LiDAR + giờ OK, camera chờ thao tác vật lý** |
-| 1 | Tách media plane (ustreamer HTTP, bỏ route `/32`, 5 GHz) | ⬜ chưa |
-| 2 | Khoá control plane (scan 5 Hz, QoS, log rotate) | ⬜ chưa |
-| 3 | Camera + LiDAR fusion → `/scene` | ⬜ chưa |
-| 4 | AI ngôn ngữ tự nhiên | ⬜ chưa |
-| 5 | Ngữ nghĩa / VLM | ⬜ chưa |
+| 0 | Camera, LiDAR, đồng bộ giờ | 🟢 Camera MJPEG 640×480 qua HTTP (snapshot 68 KB), `/scan_full` 10 Hz, `/imu/data_raw` 25 Hz; giờ Pi đã đồng bộ |
+| 1 | Video HTTP trong dashboard, tách khỏi DDS/tunnel | 🟢 `mecanum-media.service` (ustreamer) chạy trên Pi; 8.6 fps / 4.6 Mbps trong 38 s |
+| 2 | Tối ưu control plane | ⬜ Chưa (P0 DDS `initialPeers` đang chờ) |
+| 3 | Camera + LiDAR geometric overlay | 🟢 Intrinsics/extrinsics thật đã sinh từ LiDAR, `calibration_valid: true`, overlay bật; chờ nghiệm thu bằng mắt trên app |
+| 4–5 | AI ngôn ngữ, semantic map/VLM | ⬜ Chưa làm |
 
-**Chưa có thay đổi mã nguồn nào.** Thay đổi runtime đã thực hiện trên Pi (không sửa file):
-`date -u -s` (đặt giờ), `docker restart mecanum_hardware_gateway`.
+## 2. Thay đổi fusion hiện có
 
----
+- Camera dùng cùng `HttpMjpegCamera`; frame UI và shared latest-frame slot tách riêng nên UI
+  không thể lấy mất fusion frame. Snapshot có sequence, giờ laptop nhận frame và monotonic age.
+  Không mở HTTP stream thứ hai.
+- DashboardRosNode giữ tối đa 5 snapshot `/scan/local`; ROS callback chỉ sao chép metadata/ranges.
+- `camera_lidar_fusion.py` lọc ranges sai, chuyển polar→Cartesian, chọn scan midpoint gần
+  giờ nhận frame, lấy `laser → camera_optical_frame` qua TF2, áp dụng intrinsics/distortion
+  OpenCV rồi vẽ overlay.
+- Checkbox overlay mặc định tắt. Khi bật mà thiếu dữ liệu/calibration, camera gốc vẫn hiển thị
+  và trạng thái báo `WAITING_CALIBRATION`, `WAITING_LIDAR_OR_TIME` hoặc lỗi tương ứng.
+- Nút “Lưu ảnh calibration” lưu frame của worker đang chạy vào `~/mecanum_camera_calibration/`
+  (vẫn hữu ích khi muốn kiểm tra ảnh thô); quy trình chính thức hiện là
+  `scripts/calibrate_camera_lidar.py`, **không cần** 25 ảnh checkerboard nữa.
+- Cấu hình mặc định trong `config/camera_lidar_fusion.yaml`; từ 2026-11-12 hai file calibration
+  đã `calibration_valid: true` (số đo thật, xem mục 3b) và overlay được bật. Vẫn không dùng
+  intrinsic zero hay extrinsic giả: nếu YAML không hợp lệ, fusion báo `WAITING_CALIBRATION`.
+- `camera_link` + `camera_optical_frame` chỉ có trong Xacro khi `camera_tf:=true`; `app.py`
+  chỉ truyền pose đo được khi `MECANUM_CAMERA_TF=1` và extrinsic YAML hợp lệ.
 
-## 2. Đang làm (claim)
+## 3. Kiểm chứng
 
-| Agent | Khu vực | Từ | Hết hạn |
-|---|---|---|---|
-| _(trống)_ | — | — | — |
+- Python syntax check: PASS.
+- `python3 -m unittest discover -s src/mecanum_robot/test -p 'test_camera_lidar_fusion.py' -v`:
+  PASS, 8 tests (includes calibration path resolution, distortion handling, and
+  non-consuming camera mailbox snapshot).
+- Xacro default-off và camera frames khi bật `camera_tf`: PASS.
+- `colcon build --symlink-install --packages-select mecanum_robot`: PASS (2026-11-11 00:37).
+- Runtime camera, `/scan/local`, TF và phép chiếu trên vật cản: CHƯA KIỂM CHỨNG trong lượt này;
+  không khởi chạy/restart app, tunnel hay gateway.
+- Không có `pytest` executable; các test mới dùng `unittest` để chạy được trong môi trường hiện tại.
 
----
+## 3a. Sửa lỗi hiển thị camera fusion và RViz (2026-11-11)
 
-## 3. Kết quả đo mới nhất (2026-11-10 15:30–16:05)
+- Ảnh người dùng gửi cho thấy camera HTTP vẫn có hình. Fusion báo `No such file` vì
+  Dashboard ghép tên calibration tương đối vào package share root; các file thật được
+  cài dưới `share/mecanum_robot/config`. Đã sửa để resolve đường dẫn tương đối cạnh
+  `camera_lidar_fusion.yaml`; file intrinsic/extrinsic mẫu vẫn không hợp lệ về calibration,
+  nên trạng thái đúng sau sửa là `WAITING_CALIBRATION` cho tới khi hiệu chuẩn thật.
+- Log ROS mới nhất ghi launch dừng với `Unable to parse ... robot_description as yaml`.
+  Đã bọc kết quả Xacro bằng `ParameterValue(..., value_type=str)` trong desktop/laptop,
+  display và core launch. Lỗi đó làm launch thoát trước khi node RViz được tạo, giải thích
+  vì sao cửa sổ bản đồ 2D không xuất hiện.
+- Source/build/test đã kiểm tra; app và RViz chưa được khởi chạy lại trong lượt này nên
+  chưa xác nhận runtime sau sửa.
 
-| Hạng mục | Trước | Sau | Ghi chú |
-|---|---|---|---|
-| Giờ Pi | `2026-11-04` (−6 ngày) | `2026-11-10` đúng | đặt tay, **chưa có NTP** |
-| DDS: `ros2 node list` (laptop) | rỗng | 6 node Pi | `/hardware_bridge`, `/icm20948`, `/joy_node`, `/mit_control_server`, `/scan_throttle`, `/sllidar_node` |
-| DDS: `ros2 topic list` (laptop) | rỗng | chỉ `/rosout`, `/parameter_events` | **SPDP chạy, SEDP không qua được discovery server** |
-| LiDAR | không publish | **720 mẫu/scan, 10 Hz, `scan_throttle` 7 Hz** | xác nhận bằng log `First LiDAR scan received` |
-| ESP32 | — | khởi tạo OK, STOP, telemetry 20 Hz | log `hardware_bridge` |
-| STM32 | — | khởi tạo OK, watchdog 300 ms | log `hardware_bridge` |
-| ICM-20948 | — | `WHO_AM_I=0xEA`, hiệu chuẩn xong | gyro bias `[-0.909, 0.578, 0.225]` °/s |
-| Camera | không ra frame | **vẫn 0 byte** | xem `docs/CAMERA_DIAGNOSIS.md` |
-| Pi temp / throttled | 41 °C · `0x0` | 41 °C · `0x0` | ổn |
+## 3b. Hiệu chuẩn camera↔LiDAR (2026-11-12)
 
-### Chẩn đoán camera (tóm tắt)
+Không dùng checkerboard, không cần thước dài. Vật hiệu chuẩn là tấm/vật phẳng sáng đặt trước
+robot; LiDAR đo trực tiếp hình học của nó, ảnh cho số pixel, mô hình pinhole giải ra tiêu cự và
+vị trí camera.
 
-Trên dây USB, endpoint video chỉ trả **header UVC 12 byte, payload 0** ở mọi độ phân giải
-và cả 2 pixel format. Đã loại trừ: DDS/tunnel, driver, autosuspend, audio interface,
-trạng thái USB kẹt. Còn lại: **nguồn hub / cáp / camera hỏng** → cần thử vật lý.
-Chi tiết + lệnh kiểm tra: `docs/CAMERA_DIAGNOSIS.md`.
+| Đại lượng | Giá trị | Nguồn |
+|---|---|---|
+| Mặt vật (hệ laser) | `x = 0.816 m`, `y = −0.217 … +0.348 m` (rộng 0.565 m) | `/scan_full`, bước nhảy range `0.881→1.51 m` tại `+23.3°` và `0.866→1.46 m` tại `−14.5°` |
+| Vật trong ảnh | `u = 100 … 595 px`, `v ≈ 185 … 282 px` | snapshot 640×480 |
+| Tiêu cự | `f = 673.2 px` (HFOV 50.9°, VFOV 37.3°) | khớp 3 ràng buộc, residual 0.00 px |
+| Lệch ngang | `y = +0.0950 m` → camera nằm **bên trái** trục LiDAR | cùng phép giải, `yaw = 0.00°` |
+| Cao độ | `z = 0.1801 m` (ngang mặt phẳng scan) | chỉ bị chặn trong `z ∈ [0.113, 0.216] m` |
+| Extrinsic ghi vào YAML | `xyz = [0.1548, 0.0950, 0.1801]`, `rpy = [0, 0, 0]` | `config/camera_lidar_extrinsics.yaml` |
 
----
+- Overlay kiểm chứng: đường chiếu của `/scan_full` nằm đúng trên mặt vật (u 100..575, v≈235),
+  không lệch dọc — ảnh `calib_overlay2.png` trong phiên làm việc.
+- **Bug đã sửa:** `camera_optical_joint` dùng `rpy=(+π/2,0,+π/2)` sinh ma trận lật 180° so với
+  quy ước optical chuẩn; đổi sang `(−π/2,0,−π/2)`. Không sửa thì overlay luôn lật ngược.
+- Chưa đo: `cx/cy` (giả định tâm ảnh), méo ống kính (đặt 0), `pitch` (đặt 0), cao độ chính xác.
 
-## 4. Blocker
 
-1. 🔴 **Camera không xuất dữ liệu** — chờ user thử: cổng USB3 trực tiếp → laptop Windows
-   → hub có nguồn. Đây là điều kiện tiên quyết của Phase 1.
-2. 🟠 **SEDP của Fast DDS không tới laptop** qua discovery server (`10.200.0.1:11812`):
-   thấy node nhưng không thấy topic. Cần chọn: sửa cấu hình discovery server, hoặc bỏ
-   discovery server và dùng `initialPeers` unicast (`10.200.0.1` ⇄ `10.200.0.2`).
-3. 🟠 **Đồng hồ Pi không bền** — không có RTC, không có `fake-hwclock`, không NTP.
-   Khởi động lại là lệch giờ lại → DDS lại chết. Cần NTP (Pi → `10.200.0.1`).
-4. 🟠 **Route `192.168.137.67/32 via tun0`** vẫn còn: mọi traffic (kể cả video) bị nhốt
-   vào tunnel TCP.
-5. 🟡 **`mecanum-web-teleop.service`** lỗi, restart loop (chưa xử lý).
-6. 🟡 **Docker**: 51 image / 12 GB reclaimable, log không rotate (chưa xử lý).
-7. 🟡 Pi **không có internet** (hotspot không chia sẻ mạng) → không `apt install` được
-   `ustreamer`/`chrony`; phải tải `.deb` từ laptop rồi scp.
 
----
+## 4. Việc còn thiếu để nghiệm thu fusion
 
-## 5. Việc tiếp theo
+1. Chạy `app.py` với `MECANUM_CAMERA_TF=1`, bật checkbox overlay và so vật thật ở 0.5 / 1.0 /
+   2.0 m. Nếu lệch **dọc**: chỉnh `z` trong `camera_lidar_extrinsics.yaml` theo bước 2–3 cm.
+   Nếu lệch **ngang**: chạy lại `scripts/calibrate_camera_lidar.py` với `--u-left/--u-right/
+   --u-center` đo lại trên ảnh mới.
+2. Đo `cx/cy` và méo ống kính nếu cần độ chính xác >5 px ở rìa ảnh (hiện đặt 0).
+3. Đo chênh cao tâm quét LiDAR ↔ tâm thấu kính bằng thước/thước kẹp để thay `z` bằng số đo thật.
+4. `colcon build --symlink-install --packages-select mecanum_robot` **đã PASS** (2026-11-12,
+   1.11 s) và Xacro sinh đúng `rpy="-1.57079632679 0 -1.57079632679"`; còn lại xác nhận TF
+   `laser → camera_optical_frame` trên runtime bằng `ros2 run tf2_ros tf2_echo`.
+5. Timestamp HTTP là lúc laptop nhận frame, không phải thời điểm phơi sáng; khi robot chạy, phép
+   ghép thời gian chỉ gần đúng.
 
-1. **User**: thử 3 bước vật lý cho camera (`docs/CAMERA_DIAGNOSIS.md` mục 4).
-2. Chốt hướng DDS: sửa discovery server hay chuyển `initialPeers`.
-3. NTP bền cho Pi (ưu tiên: SNTP server user-level trên laptop cổng cao + `chrony` trên Pi
-   vì `systemd-timesyncd` không nhận cổng tuỳ ý).
-4. Phase 1: `ustreamer` (scp `.deb` từ laptop), bỏ route `/32`, MTU `tun0` 1400, 5 GHz.
-5. Dọn Docker + tắt `mecanum-web-teleop.service`.
+## 5. Bất biến được giữ
 
----
-
-## 6. Ghi chú vận hành
-
-- `ros2 topic list` trên WSL cần `--spin-time 5` (hoặc hơn) mới thấy topic cục bộ;
-  không có `--spin-time` thì graph gần như luôn rỗng dù DDS vẫn chạy.
-- Container dùng `ROS_DISCOVERY_SERVER=10.200.0.1:11812` +
-  `FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds/pi.xml`.
-- Tunnel là **SSH layer-3** (`ssh -w 0:0`); UDP và ICMP đi qua được (đã kiểm chứng),
-  nhưng burst UDP lớn thì rơi gói — đây là lý do tách media plane.
-- Không sửa file trên Pi; sửa trên laptop rồi `scripts/deploy_to_pi.sh`.
-- Chỉ chạy **một** `app.py` và **một** chủ sở hữu `map→odom` tại một thời điểm.
+- Không phát ảnh lên DDS, không thay pipeline `/scan/local`, SLAM/Nav2 hay điều khiển.
+- Không sửa hoặc deploy gì lên Pi trong lượt hiệu chuẩn này.
+- Camera gốc vẫn là nguồn hiển thị khi fusion không khả dụng; tắt bằng
+  `camera_lidar_fusion.yaml → enabled: false`.

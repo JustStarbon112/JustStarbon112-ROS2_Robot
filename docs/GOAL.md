@@ -63,7 +63,7 @@ tự nhiên**, **nhìn và hiểu môi trường** bằng camera + LiDAR, trên 
 | Phase | Nội dung | Trạng thái |
 |---|---|---|
 | 0 | Camera ra frame, LiDAR, đồng bộ giờ, dọn hệ thống | ⬜ chưa làm |
-| 1 | Tách media plane (video HTTP, bỏ route tunnel, 5 GHz) | ⬜ |
+| 1 | Tách media plane (video HTTP, bỏ route tunnel, 5 GHz) | 🟡 code viewer/server và route đã chuẩn bị; cần cài service Pi + tunnel mới |
 | 2 | Khoá control plane (scan 5 Hz, QoS, log rotate) | ⬜ |
 | 3 | Camera + LiDAR fusion → `/scene` | ⬜ |
 | 4 | AI ngôn ngữ tự nhiên (ASR + LLM + TTS) | ⬜ |

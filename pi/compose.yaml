@@ -10,9 +10,9 @@ services:
     environment:
       ROS_DOMAIN_ID: "17"
       ROS_LOCALHOST_ONLY: "0"
-      # Discovery Server tren WSL (xem tools/TUNNEL.md). Khong co no thi DDS
-      # qua tunnel bi lech mot chieu va ESP32/STM32/IMU hien OFFLINE.
-      ROS_DISCOVERY_SERVER: "${MECANUM_DISCOVERY_SERVER:-10.200.0.1:11812}"
+      # Discovery unicast qua initialPeersList trong tools/fastdds/pi.xml
+      # (xem ADR-013). Không dùng Discovery Server: nó phụ thuộc một service
+      # systemd trên laptop và từng làm DDS đứt một chiều.
       FASTRTPS_DEFAULT_PROFILES_FILE: /fastdds/pi.xml
     devices:
       - /dev/robot_esp32:/dev/robot_esp32

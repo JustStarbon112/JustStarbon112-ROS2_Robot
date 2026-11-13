@@ -16,7 +16,7 @@
 # ============================================================================
 set -u
 
-PI_IP="192.168.137.67"
+TUN_REMOTE="10.200.0.2"
 SERVICE="pi-tunnel.service"
 DISCOVERY_SERVICE="fastdds-discovery.service"
 STARTING_FILE="/run/pi-tunnel-starting"
@@ -30,10 +30,10 @@ log() { echo "[keepalive] $*"; }
 tunnel_alive() {
     # Interface + route phai ton tai...
     ip link show tun0 >/dev/null 2>&1 || return 1
-    ip route get "${PI_IP}" 2>/dev/null | grep -q "dev tun0" || return 1
+    ip route get "${TUN_REMOTE}" 2>/dev/null | grep -q "dev tun0" || return 1
     # ...va duong TUN phai thong suot (TCP, khong phai ICMP: ICMP bi treo
     # khi DDS discovery lam burst).
-    timeout 4 bash -c "exec 3<>/dev/tcp/${PI_IP}/22" 2>/dev/null || return 1
+    timeout 4 bash -c "exec 3<>/dev/tcp/${TUN_REMOTE}/22" 2>/dev/null || return 1
     return 0
 }
 

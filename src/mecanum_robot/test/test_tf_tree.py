@@ -46,6 +46,26 @@ def test_tier2_sensor_frames_are_gone():
         assert removed not in links
 
 
+def test_camera_frames_only_exist_when_camera_tf_is_enabled():
+    xacro = pytest.importorskip("xacro")
+    urdf = xacro.process_file(
+        XACRO_PATH,
+        mappings={
+            "camera_tf": "true",
+            "camera_xyz": "0.1 0.0 0.2",
+            "camera_rpy": "0.0 0.0 0.0",
+        },
+    ).toxml()
+    root = ET.fromstring(urdf)
+    links = {link.get("name") for link in root.findall("link")}
+    joints = {joint.get("name"): joint for joint in root.findall("joint")}
+    assert {"camera_link", "camera_optical_frame"} <= links
+    assert joints["camera_joint"].find("parent").get("link") == "base_link"
+    assert joints["camera_optical_joint"].find("parent").get("link") == "camera_link"
+    optical_rpy = [float(v) for v in joints["camera_optical_joint"].find("origin").get("rpy").split()]
+    assert optical_rpy == pytest.approx([-1.57079632679, 0.0, -1.57079632679])
+
+
 def test_one_frame_per_component():
     _root, links, _joints = _links_and_joints()
     expected = {

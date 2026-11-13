@@ -1,7 +1,7 @@
 # KẾ HOẠCH: Camera + LiDAR + AI tiếng Việt cho robot Mecanum
 ### Không nghẽn băng thông Pi → laptop, không đơ khi chạy dài
 
-> Trạng thái: **kế hoạch**, chưa thực thi thay đổi nào trên robot.
+> Trạng thái: **kế hoạch + triển khai phần mềm từng phần**; chưa deploy hay nghiệm thu vật lý.
 > Ngày lập: 2026-11-10 · Nguồn: audit trực tiếp qua SSH vào `quan@192.168.137.67`
 > Nguyên tắc: **Pi vẫn là gateway thuần** (ESP32/STM32/IMU/LiDAR/camera), **toàn bộ AI chạy trên laptop**.
 
@@ -172,26 +172,17 @@ chronyc tracking        # "System time" phải ~0.0000 giây
 
 ## 5. GIAI ĐOẠN 1 — Tách media plane (hết nghẽn)
 
-### 5.1 Bỏ route nhốt tunnel (để video đi thẳng)
+### 5.1 Giữ SSH quản trị qua tun0; chuyển camera qua Windows portproxy
 
-`pi-tunnel-run.sh` dòng ~115 thêm `192.168.137.67/32 via 10.200.0.2`.
-Bỏ route này ⇒ traffic tới IP Pi đi thẳng qua Windows NAT (đã kiểm chứng Windows→Pi:22 OK).
+WSL2 NAT không route ổn định trực tiếp tới subnet Mobile Hotspot của Windows.
+Vì vậy không xóa route `192.168.137.67/32 via 10.200.0.2`: `app.py` dùng SSH tới
+Pi để quản lý gateway. Video vẫn không vào SSH tunnel: Windows portproxy nghe tại
+WSL gateway `:8080` và chuyển HTTP qua Wi‑Fi tới Pi `:8080`. Chi tiết cài đặt và
+route tại `tools/TUNNEL.md` và ADR-009 trong `docs/DECISIONS.md`.
 
-```bash
-# Tạm thời (phiên SSH hiện tại sẽ rớt — mở lại bằng đường thẳng)
-sudo ip route del 192.168.137.67/32
-ping -c 3 192.168.137.67        # phải ~1-2 ms (không còn 25 ms)
-```
-
-Vĩnh viễn: comment dòng `ip route replace "${PI_IP}/32" ...` trong `tools/systemd/pi-tunnel-run.sh`
-và dòng `ip route delete 192.168.137.67/32` trong `~/bin/pi-tunnel`
-(nếu muốn giữ làm fallback thì để sau biến `MECANUM_PI_DIRECT=0`).
-
-Đồng thời hạ MTU tunnel để tránh phân mảnh lồng:
-```bash
-sudo ip link set tun0 mtu 1400
-# thêm vào pi-tunnel-run.sh ngay sau "ip link set tun0 up"
-```
+Installer `scripts/install_camera_media.sh` dựng portproxy/firewall, cài tunnel
+script có route SSH Pi, rồi xác nhận đường SSH, DDS và `/snapshot`. Đừng chạy khi
+`app.py` đang hoạt động vì tunnel sẽ được restart.
 
 ### 5.2 Bật 5 GHz cho hotspot
 Windows → Settings → Network & Internet → Mobile hotspot → Properties → **Band: 5 GHz**.
@@ -205,7 +196,7 @@ Pi 4 hỗ trợ 5 GHz. Đây là nâng cấp **miễn phí, hiệu quả nhất*
 sudo apt install -y ustreamer
 
 # Chạy thử trước khi làm service
-ustreamer --device=/dev/video0 --format=MJPEG --resolution=640x480 \
+ustreamer --device=/dev/video0 --format=JPEG --resolution=640x480 \
           --desired-fps=10 --encoder=NOOP --persistent \
           --host=0.0.0.0 --port=8080 --allow-origin='*'
 ```
@@ -224,7 +215,7 @@ After=multi-user.target
 
 [Service]
 ExecStart=/usr/bin/ustreamer \
-  --device=/dev/video0 --format=MJPEG --resolution=640x480 \
+  --device=/dev/video0 --format=JPEG --resolution=640x480 \
   --desired-fps=10 --encoder=NOOP --persistent \
   --host=0.0.0.0 --port=8080 --allow-origin=*
 Restart=always
@@ -245,14 +236,14 @@ systemctl status mecanum-media.service
 - Passthrough JPEG gốc của camera ⇒ **không decode/encode**, CPU ~3–8 % so với ~30 % nếu dùng OpenCV.
 - Có `/snapshot` sẵn cho VLM, có `/state` để lấy fps/bytes phục vụ giám sát.
 
-### 5.4 Phía laptop — nhận video
+### 5.4 Phía laptop — nhận video trong dashboard
 
-Giai đoạn 1 chỉ cần **một cửa sổ xem** (chưa cần AI):
-```bash
-ffplay -fflags nobuffer -flags low_delay -framedrop \
-       -f mjpeg http://192.168.137.67:8080/stream
-```
-Giai đoạn 3 sẽ thay bằng `video_client` trong package mới: đọc MJPEG bằng OpenCV/ffmpeg, giữ **frame mới nhất** trong RAM, đo fps + độ trễ, tự reconnect — không bao giờ block luồng điều khiển.
+Dashboard nhận luồng MJPEG tại `http://192.168.137.67:8080/stream` bằng worker
+HTTP riêng, không tạo ROS subscription cho ảnh. Worker tự reconnect và dùng
+mailbox chỉ giữ **frame mới nhất** để giao diện chậm cũng không tích hàng đợi.
+URL có thể đổi bằng ô camera trong giao diện hoặc biến `MECANUM_CAMERA_URL`.
+Luồng hoạt động tối đa 640×480@10 fps; nếu cần chẩn đoán độc lập, vẫn có thể
+mở endpoint bằng `ffplay`.
 
 ### 5.5 Đo lại băng thông (bắt buộc)
 
@@ -293,19 +284,44 @@ ros2 topic bw /robot/bridge/esp32/rx
 
 ---
 
-## 7. GIAI ĐOẠN 3 — Camera + LiDAR fusion (trên laptop)
+## 7. GIAI ĐOẠN 3 — Camera + LiDAR geometric overlay (trên laptop)
 
-Mục tiêu: robot trả lời được **"tôi đang thấy gì, cách bao xa, hướng nào"** — không cần VLM đoán khoảng cách.
+Mục tiêu trước mắt là hiển thị chính các phép đo 2D LiDAR lên ảnh RGB; chưa chạy detector
+hay tạo nhãn vật thể. Phần nền đã được triển khai trong dashboard, nhưng trạng thái phase vẫn
+CHƯA NGHIỆM THU tới khi intrinsic/extrinsic đo thật và static test chạy trên robot.
 
-1. **Calibrate intrinsics** (hiện `CameraInfo.K` toàn số 0):
-   - Dùng `/snapshot` của ustreamer chụp 25–30 ảnh bàn cờ.
-   - Chạy `camera_calibration` (ROS) hoặc script OpenCV trên laptop → `camera_info.yaml`.
-2. **Extrinsics**: thêm link `camera_link` vào xacro **sau một launch arg `camera_tf:=true`** (mặc định false để không đổi TF tree hiện tại). Số đo lấy theo CAD như `laser_joint`.
-3. **Node `perception`** (laptop):
-   - YOLO11s 640 trên GPU, 10–15 Hz.
-   - Chiếu `/scan` (laptop re-stamp) vào ảnh qua TF + K.
-   - Với mỗi box: lấy **median distance** của các điểm LiDAR nằm trong box.
-   - Publish `/scene` (JSON < 2 KB):
+1. Camera tiếp tục dùng `HttpMjpegCamera` hiện có. Dashboard giữ việc lấy frame gốc; fusion đọc
+   snapshot không tiêu thụ frame, kèm sequence và giờ laptop nhận frame. Ảnh không qua ROS/DDS.
+2. `DashboardRosNode` giữ buffer 5 mẫu `/scan/local`; callback chỉ sao chép scan. Fusion chọn
+   scan theo midpoint xấp xỉ và ngưỡng timestamp cấu hình. Camera HTTP không có capture timestamp,
+   nên delta thể hiện thời điểm nhận frame so với scan, không chứng minh đồng bộ phần cứng.
+3. Checkbox dashboard mặc định tắt. Module `camera_lidar_fusion.py` lọc range, dùng góc và
+   frame từ `/scan/local` nguyên trạng, chuyển sang Cartesian, tra `laser` →
+   `camera_optical_frame` qua TF2, áp dụng distortion + K bằng OpenCV, rồi vẽ điểm lên bản sao
+   của ảnh gốc.
+4. Thu ảnh hiệu chuẩn từ nút “Lưu ảnh calibration” trên cùng worker HTTP. Cần ≥25 ảnh checkerboard
+   hợp lệ, resolution đồng nhất, nhiều vị trí và độ nghiêng. Chạy:
+
+```bash
+python3 src/mecanum_robot/scripts/calibrate_camera_intrinsics.py \
+  ~/mecanum_camera_calibration src/mecanum_robot/config/camera_intrinsics.yaml \
+  --square-size-m <kích-thước-ô-mét>
+```
+
+5. Đo extrinsic trên robot thật. Ghi `camera_pose_base_link.xyz_m` và `rpy_rad` vào
+   `config/camera_lidar_extrinsics.yaml`; file mẫu cố ý invalid. Không chép pose lịch sử hay
+   ước lượng bằng mắt. Khi pose đã đo/kiểm tra, đặt `calibration_valid: true` và chạy
+   `MECANUM_CAMERA_TF=1 python3 app.py`. `app.py` nạp đúng pose vào launch; Xacro chỉ tạo
+   `camera_link → camera_optical_frame` khi `camera_tf:=true`. Optical axes là +X phải ảnh,
+   +Y xuống ảnh, +Z nhìn ra. Mặc định frame không tồn tại.
+6. Sau calibration, kiểm tra robot đứng yên với bìa phẳng ở giữa/trái/phải và 0.5/1/2 m; sau đó
+   mới thử chuyển động. Do HTTP frame không có thời điểm phơi sáng và LaserScan quét theo thời gian,
+   overlay khi di chuyển còn sai số chuyển động và không phải hardware-synchronized.
+7. Không bật ROS camera publisher: `camera_node.py` vẫn có CameraInfo K=0 và không dùng cho fusion.
+   Không sửa orientation hay `/scan/local`, không đổi điều khiển/SLAM/Nav2.
+
+Khi đo được khoảng cách/góc, tầng detector có thể lấy tập điểm đã chiếu làm đầu vào rồi mới
+gộp median distance theo object box và publish `/scene` theo quyết định phase sau. Phần này chưa có.
 
 ```json
 {"stamp":1794300000.12,"objects":[
@@ -449,6 +465,17 @@ Tôi đưa checklist + code mẫu, bạn tự paste.
 
 ## 13. Rủi ro & giảm thiểu
 
+### Ghi nhận timestamp/TF mới nhất (2026-11-10)
+
+- `imu_timestamp_sync` đóng dấu bản sao IMU theo giờ nhận laptop. Hiệu `laptop_now - source_stamp`
+  gồm độ lệch clock giữa hai host **và** trễ truyền/lịch callback; không dùng riêng nó để kết luận
+  đồng hồ Pi lệch. Dùng trạng thái NTP để kiểm tra clock, còn delta lớn lúc callback là chỉ báo
+  độ tuổi mẫu end-to-end.
+- Log gần nhất: Pi NTP offset khoảng +0,838 ms, IMU đầu tiên −1 ms; một delta +104 ms xuất hiện
+  sau đó. Cần quan sát tính lặp lại trước khi sửa NTP hoặc DDS.
+- RViz ghi một lần TF extrapolation 49,9 ms, xấp xỉ chu kỳ EKF 20 Hz. Bản `/scan/visual` được
+  backdate 200 ms để tăng dư địa TF; `/scan/local` dùng cho SLAM/Nav2 giữ timestamp kiểm tra chính xác.
+
 | Rủi ro | Xác suất | Giảm thiểu |
 |---|---|---|
 | Nguồn USB hub không đủ cho camera + LiDAR | **cao** (nghi phạm số 1 hiện tại) | hub có nguồn ngoài, cắm thẳng cổng Pi, đo 5V rail |
@@ -472,7 +499,8 @@ Tôi đưa checklist + code mẫu, bạn tự paste.
 6. `docker image prune -a -f`, `systemctl disable --now mecanum-web-teleop`.
 
 **Trên laptop**
-7. Bỏ route `192.168.137.67/32` (tạm thời), `ping` lại phải ~1–2 ms.
+7. Kiểm tra Pi SSH vẫn đi `tun0`, còn camera snapshot đi qua Windows portproxy
+   (`eth0` phía WSL); MJPEG không được đi `tun0`.
 8. Bật hotspot **5 GHz**, kiểm tra lại `iwconfig`/`nmcli` trên Pi.
 9. `ffplay http://192.168.137.67:8080/stream` → xem 30 phút.
 

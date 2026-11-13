@@ -1137,7 +1137,10 @@ class LaptopController(Node):
         # Never stamp the RViz-only copy with wall-clock "now": the latest
         # odom TF is naturally one or two controller periods behind, which
         # makes RViz ask for a transform in the future and visibly lag/drop
-        # scans. Use a point safely inside the already-published TF history.
+        # scans. Keep a 200 ms margin inside the already-published TF history;
+        # the latest runtime log showed RViz's TF buffer could still trail a
+        # 100 ms backdate by about one 20 Hz EKF period. This copy is only for
+        # rendering; the navigation scan timestamp below remains unchanged.
         if (
             self.latest_fused_odom_stamp is not None
             and time.monotonic() - self.last_fused_odom_receipt <= 0.75
@@ -1145,7 +1148,7 @@ class LaptopController(Node):
             stamp_ns = (
                 self.latest_fused_odom_stamp.sec * 1_000_000_000
                 + self.latest_fused_odom_stamp.nanosec
-                - 100_000_000
+                - 200_000_000
             )
             if stamp_ns > 0:
                 visual_msg.header.stamp.sec, visual_msg.header.stamp.nanosec = divmod(

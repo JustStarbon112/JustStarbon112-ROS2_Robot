@@ -42,7 +42,9 @@ cleanup_ssh() {
 cleanup_local() {
     # Stop only our TUN SSH client, never every SSH connection to this host.
     pkill -TERM -f "ssh -NT .* -w 0:0 .*${PI_USER}@" 2>/dev/null || true
-    /usr/sbin/ip route del "${PI_IP}/32" 2>/dev/null || true
+    # Deleting tun0 also removes its Pi host route. Recreate it once the new
+    # tunnel is up: SSH management/gateway traffic reaches Pi through tun0,
+    # while camera MJPEG uses the separate Windows Wi-Fi port proxy.
     /usr/sbin/ip link delete tun0 2>/dev/null || true
 }
 
@@ -116,10 +118,10 @@ start_tunnel() {
 
     for _ in $(seq 1 12); do
         kill -0 "${SSH_PID}" 2>/dev/null || return 1
-        tcp_probe "${PI_IP}" 22 3 && return 0
+        tcp_probe "${TUN_REMOTE}" 22 3 && return 0
         sleep 1
     done
-    echo "[pi-tunnel] TCP ${PI_IP}:22 did not respond through TUN."
+    echo "[pi-tunnel] TCP ${TUN_REMOTE}:22 did not respond through TUN."
     return 1
 }
 
@@ -132,7 +134,7 @@ watch_tunnel() {
             return "${rc:-1}"
         fi
         sleep "${HEALTH_INTERVAL_S}"
-        if ! tcp_probe "${PI_IP}" 22; then
+        if ! tcp_probe "${TUN_REMOTE}" 22; then
             fails=$((fails + 1))
             echo "[pi-tunnel] TCP probe failed ${fails}/${HEALTH_FAIL_LIMIT}." >&2
             [ "${fails}" -lt "${HEALTH_FAIL_LIMIT}" ] || return 1

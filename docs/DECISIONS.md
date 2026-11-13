@@ -20,21 +20,55 @@ YOLO/LLM/VLM/ASR. Mọi model chạy trên laptop.
 **Bối cảnh:** `camera_node` publish `CompressedImage` với QoS **RELIABLE, depth 1** qua
 DDS → tunnel TCP. Một fragment mất gây retransmit + head-of-line blocking, làm encoder
 telemetry chậm → an toàn STOP robot ("đơ" khi mở camera).
-**Quyết định:** Video đi **HTTP thẳng** `http://192.168.137.67:8080/stream` (ustreamer,
-MJPEG passthrough). Không topic ảnh nào được publish qua DDS/tunnel.
-**Hệ quả:** Không thể làm nghẽn telemetry; CPU Pi giảm (~3–8 % thay vì ~30 %).
-Dashboard cần cửa sổ xem riêng (không sửa `dashboard.py` ở giai đoạn đầu).
+**Quyết định:** Video đi HTTP từ ustreamer Pi qua Windows portproxy tới dashboard.
+Không topic ảnh nào được publish qua DDS/tunnel; chi tiết route trong ADR-009.
+**Hệ quả:** Video không chiếm DDS/tunnel. Dashboard hiển thị MJPEG bằng HTTP trong
+worker riêng, giữ tối đa một frame mới nhất và tự kết nối lại; stream Pi giới hạn
+640×480, tối đa 10 fps.
 
 ---
 
 ## ADR-003 — Ba mặt phẳng truyền thông tách biệt
-**Trạng thái:** ACCEPTED · 2026-11-10
+**Trạng thái:** SUPERSEDED by ADR-009 · 2026-11-10
 **Quyết định:**
 1. Điều khiển: DDS qua `tun0`, mục tiêu < 300 kbps.
 2. Media: HTTP thẳng qua Wi-Fi, không tunnel.
 3. AI: local trên laptop, chỉ trao đổi JSON nhỏ qua DDS.
-**Hệ quả:** Bỏ route `192.168.137.67/32 via tun0` để media đi đường thẳng; hạ MTU
-`tun0` xuống 1400; khuyến nghị hotspot 5 GHz.
+**Hệ quả cũ:** Bỏ route Pi `/32` khỏi `tun0`; cách này khiến WSL NAT không SSH được
+tới Pi và làm `app.py` không khởi động lại được gateway.
+
+---
+
+## ADR-009 — Tách video khỏi tunnel nhưng giữ đường SSH quản trị
+**Trạng thái:** ACCEPTED · 2026-11-10
+**Bối cảnh:** WSL2 NAT không truy cập trực tiếp ổn định mạng hotspot `192.168.137.0/24`.
+Khi bỏ route Pi `/32` khỏi tunnel, WSL chọn `eth0` và SSH tới Pi timeout; chuyển route
+đó qua tunnel thì video cũng sẽ đi vào tunnel nếu dashboard gọi thẳng Pi.
+**Quyết định:** Route `192.168.137.67/32` qua `tun0` chỉ cho SSH/quản trị và DDS. Video
+đi HTTP qua Windows portproxy tại WSL gateway `:8080`, được chuyển từ Windows Wi‑Fi
+đến Pi `:8080`. Dashboard tự mở endpoint portproxy; tuyệt đối không stream ảnh qua DDS
+hay SSH tunnel. Installer xác nhận route và lấy được snapshot trước khi báo thành công.
+**Hệ quả:** Một lần cấu hình portproxy/firewall trên Windows; sau đó video và robot
+management đi các đường riêng. Nếu snapshot preflight lỗi, cài đặt phải báo lỗi thay vì
+để người dùng tưởng camera đã sẵn sàng.
+
+---
+
+## ADR-010 — Geometric overlay dùng HTTP frame hiện tại và `/scan/local`, mặc định tắt
+**Trạng thái:** ACCEPTED · 2026-11-11
+**Bối cảnh:** Dashboard đã nhận camera qua HTTP riêng; `/scan/local` đã được laptop controller
+đưa về frame `laser`, kiểm tra TF và timestamp. Ảnh không có ROS header/capture timestamp,
+CameraInfo ROS hiện có K=0, và pose camera vật lý chưa được xác nhận.
+**Quyết định:** Fusion laptop-side dùng snapshot đọc chung từ worker MJPEG hiện tại và buffer
+5 scan; không tạo HTTP client hoặc ROS image publisher mới. Checkbox overlay mặc định tắt.
+Không chiếu nếu intrinsic/extrinsic YAML chưa có `calibration_valid: true`; scan pairing dùng
+midpoint gần đúng và báo delta lúc nhận frame. Intrinsic được hiệu chuẩn bằng ảnh đã lưu từ
+dashboard; extrinsic phải được đo/kiểm chứng, không lấy pose lịch sử làm sự thật. Xacro chỉ
+tạo camera frames khi `camera_tf:=true`; `app.py` giữ mặc định tắt và chỉ truyền pose YAML
+đã xác nhận khi `MECANUM_CAMERA_TF=1`. Phép chiếu lấy ma trận từ TF2.
+**Hệ quả:** Camera và LiDAR có thể được hiển thị cùng nhau mà không đổi DDS/video/control path.
+Overlay khi robot chạy chưa được xem là chính xác theo thời điểm phơi sáng; cần static test
+và đánh giá motion error trước khi nghiệm thu hoặc phát `/scene`.
 
 ---
 
@@ -87,3 +121,31 @@ thay đổi. `tools/docs_check.sh` kiểm tra tự động.
 `log/`, `__pycache__`, log runtime và build firmware được ignore.
 **Hệ quả:** Mỗi thay đổi có thể hoàn tác; commit message theo mẫu
 `<phase>: <việc> (<agent>)`.
+
+---
+
+## ADR-011 — Hiệu chuẩn camera↔LiDAR bằng vật phẳng do chính LiDAR đo
+**Trạng thái:** ACCEPTED · 2026-11-12
+**Bối cảnh:** Quy trình cũ yêu cầu ≥25 ảnh checkerboard ở nhiều góc và một thước dài để đo
+khoảng cách/kích thước ô. Người dùng không có thước dài, không muốn chụp 25 ảnh, và tấm
+checkerboard in trên giấy cũng không phẳng. Trong khi đó LiDAR 2D đã cho vị trí tuyệt đối
+(±1 cm) của mọi mặt phẳng đứng trong tầm quét.
+**Quyết định:**
+1. Dùng **một** vật phẳng, sáng, đặt trước robot; cả LiDAR và camera cùng thấy.
+2. LiDAR (`/scan_full`, góc thô đã quy về hệ robot) đo mặt vật: `x_face`, `y_left`, `y_right`
+   từ các bước nhảy range — không cần thước.
+3. Ảnh 640×480 đo `u_left`, `u_right`, `u_center` của cùng vật.
+4. Giải đồng thời 3 phương trình pinhole cho `(ty, yaw, f)`; `x` lấy từ CAD
+   (`camera 0.155`, `laser 0.1028`); `z` lấy bằng độ cao mặt phẳng scan.
+5. Script `scripts/calibrate_camera_lidar.py` sinh hai YAML + ảnh overlay để nghiệm thu,
+   thay cho `calibrate_camera_intrinsics.py` (chưa từng được viết).
+**Hệ quả:**
+- Ưu: nhanh (một ảnh), không cần thước, không cần checkerboard, sai số biên ~2 px.
+- Nhược: chỉ ràng buộc **ngang**; `cx/cy`, méo ống kính, `pitch` và cao độ chỉ được chặn
+  trong cửa sổ ±5 cm (do mặt phẳng scan phải cắt mặt vật). Ghi rõ giới hạn này trong YAML và
+  `STATUS.md`; coi là **provisional** cho tới khi nghiệm thu bằng mắt ở 3 khoảng cách.
+- Bắt buộc sửa `camera_optical_joint` về `rpy=(−π/2, 0, −π/2)`; ma trận cũ lật 180° mặt phẳng ảnh.
+- Ngưỡng nghiệm thu: vật ở 0.5/1.0/2.0 m, điểm chiếu lệch < 40 px so với biên vật; nếu lệch dọc
+  thì chỉnh `z` 2–3 cm mỗi lần, nếu lệch ngang thì đo lại `u_*` và chạy lại script.
+**Test:** Script khớp 3 ràng buộc với residual 0.00 px; overlay đặt đúng trên mặt vật
+(u 100..575, v≈235); `pytest test_camera_lidar_fusion.py` + test camera_tf PASS (9 tests).

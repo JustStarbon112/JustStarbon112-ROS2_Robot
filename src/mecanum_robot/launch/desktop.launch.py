@@ -4,9 +4,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.actions import Node
-import xacro
 
 from mecanum_robot.graphics import stable_graphics_actions
 
@@ -14,7 +14,12 @@ from mecanum_robot.graphics import stable_graphics_actions
 def generate_launch_description():
     share = get_package_share_directory("mecanum_robot")
     xacro_path = os.path.join(share, "urdf", "mecanum_robot.urdf.xacro")
-    robot_description = xacro.process_file(xacro_path).toxml()
+    robot_description = Command([
+        FindExecutable(name="xacro"), " ", xacro_path,
+        " camera_tf:=", LaunchConfiguration("camera_tf"),
+        " camera_xyz:=", LaunchConfiguration("camera_xyz"),
+        " camera_rpy:=", LaunchConfiguration("camera_rpy"),
+    ])
     return LaunchDescription([
         *stable_graphics_actions(),
         # The 3D robot window is optional: app.py starts with the dashboard
@@ -22,12 +27,18 @@ def generate_launch_description():
         # view from the dashboard.  app2.py asks for it explicitly.
         DeclareLaunchArgument("rviz_3d", default_value="false",
                               description="Start the 3D robot RViz window as well"),
+        DeclareLaunchArgument("camera_tf", default_value="false",
+                              description="Add camera TF only with a measured camera pose"),
+        DeclareLaunchArgument("camera_xyz", default_value="",
+                              description="Measured camera_link xyz in base_link (m), required if camera_tf=true"),
+        DeclareLaunchArgument("camera_rpy", default_value="",
+                              description="Measured camera_link roll pitch yaw in base_link (rad), required if camera_tf=true"),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(share, "launch", "state_estimation.launch.py")
             )
         ),
-        Node(package="robot_state_publisher", executable="robot_state_publisher", parameters=[{"robot_description": robot_description}], respawn=True, respawn_delay=1.0, output="screen"),
+        Node(package="robot_state_publisher", executable="robot_state_publisher", parameters=[{"robot_description": ParameterValue(robot_description, value_type=str)}], respawn=True, respawn_delay=1.0, output="screen"),
         Node(
             package="mecanum_robot",
             executable="rviz_mode_manager",

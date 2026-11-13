@@ -21,6 +21,25 @@ Ghi chú:
 - Nếu chưa test được, ghi rõ `chưa test` + lý do — **không được bỏ trống**.
 - Nếu revert, vẫn thêm entry mới mô tả việc revert.
 
+## 2026-11-14 04:10 · Claude
+**Phase:** 2 — Nav2 tốc độ thấp mượt hơn: sàn tốc độ bánh 28.2 → 16 RPM (tham số)
+**Đổi:** `src/mecanum_robot/mecanum_robot/control_logic.py` (`nav_low_speed_boost_factor`) ·
+`src/mecanum_robot/mecanum_robot/laptop_controller.py` (tham số `nav_min_wheel_rpm`, thay hằng
+`120/255·max_motor_rpm`) · `src/mecanum_robot/config/robot.yaml` (`nav_min_wheel_rpm: 16.0`) ·
+`src/mecanum_robot/test/test_control_logic.py` (4 test) · `scripts/lowspeed_tracking_2026-11-14.json` ·
+`docs/DECISIONS.md` (ADR-016) · `docs/STATUS.md`.
+**Vì sao:** người dùng hỏi có cần "PID cho Nav2". Không: Nav2 MPPI đã là bộ điều khiển vòng kín;
+HeadingHold ("PID toàn xe") tự tắt ở NAV (đúng). Nhưng controller nhân mọi lệnh Nav2 có bánh < 28.2 RPM
+(~0.12 m/s) lên 28.2 RPM — miếng vá cho PID cũ Ki=0 — khiến xe vọt khi MPPI giảm tốc gần đích.
+**Test:** đo vòng kín PID mới (kê bánh): 5 RPM → 3/−0.5 RPM (giật, PWM σ 16–50); 8 → 4.6 (−40 %);
+12 → 10 (−17 %, σ 7–13); **16 → 15.2–15.5 (−3…−5 %, σ 1–3)**; 20–60 ±2 %. Chọn sàn 16 RPM (~0.067 m/s).
+`pytest test/` 243 passed; `colcon build` PASS.
+**Kết quả:** ĐẠT code/test. Chưa thử Nav2 trên sàn.
+**Tiếp theo:** người dùng chạy Nav2 trên sàn (đích 1.5 m, cua 90°, dừng tại đích); nếu cần chỉnh tiếp
+MPPI/velocity_smoother theo số đo — không thêm PID.
+**Rủi ro / chưa làm:** dưới 16 RPM vẫn là giới hạn cơ khí của motor; có tải trên sàn ngưỡng có thể khác
+(chỉnh `nav_min_wheel_rpm` trong `robot.yaml`, 0 = tắt).
+
 ## 2026-11-14 03:40 · Claude
 **Phase:** 2 — dọn cấu hình trim cũ
 **Đổi:** `~/.config/mecanum_robot/wheel_trim.json` (−5,−1,6,6 → 0,0,0,0; bản cũ `.bak-2026-11-14`) · `docs/STATUS.md`.

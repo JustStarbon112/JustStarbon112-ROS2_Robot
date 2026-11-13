@@ -44,6 +44,7 @@ from .encoder_store import (
     validate_encoder_cpr,
 )
 from .control_logic import (
+    nav_low_speed_boost_factor,
     LINK_FRESH_TIMEOUT_S,
     MANUAL_PWM_MIN,
     MANUAL_PWM_MAX,
@@ -157,6 +158,9 @@ class LaptopController(Node):
         self.declare_parameter("nav_max_lateral_speed_mps", 0.18)
         self.declare_parameter("nav_max_rotation_radps", 1.1)
         self.declare_parameter("nav_speed_scale", 1.0)
+        # Lowest wheel speed the motors track smoothly with the integral PID
+        # (ADR-016). Smaller Nav2 commands are lifted to it; 0 disables.
+        self.declare_parameter("nav_min_wheel_rpm", 16.0)
         self.declare_parameter("nav_pwm_limit", 200)
         self.declare_parameter("manual_pwm_limit", MANUAL_PWM_MIN)
         self.declare_parameter("heading_hold_kp", 1.2)
@@ -349,6 +353,9 @@ class LaptopController(Node):
         )
         self.manual_pwm_limit = max(
             MANUAL_PWM_MIN, min(255, int(self.get_parameter("manual_pwm_limit").value))
+        )
+        self.nav_min_wheel_rpm = max(
+            0.0, float(self.get_parameter("nav_min_wheel_rpm").value)
         )
         self.nav_max_xy_speed_mps = max(
             0.01, min(0.25, float(self.get_parameter("nav_max_xy_speed_mps").value))
@@ -2394,19 +2401,19 @@ class LaptopController(Node):
                     self.vehicle.max_motor_rpm,
                 )
                 peak_rpm = max((abs(value) for value in wheel_rpm_preview), default=0.0)
-                pwm_floor_rpm = (120.0 / 255.0) * self.vehicle.max_motor_rpm
-                if 1.0 <= peak_rpm < pwm_floor_rpm:
-                    factor = pwm_floor_rpm / peak_rpm
-                    xy_speed = math.hypot(vx, vy)
-                    if xy_speed > 1e-6:
-                        factor = min(factor, self.nav_max_xy_speed_mps / xy_speed)
-                    if abs(requested_wz) > 1e-6:
-                        factor = min(factor, self.nav_max_rotation_radps / abs(requested_wz))
-                    if factor > 1.0:
-                        vx *= factor
-                        vy *= factor
-                        requested_wz *= factor
-                        nav_pwm_floor_applied = True
+                # Was a fixed 120/255 * max_motor_rpm (28.2 RPM, ~0.12 m/s) for
+                # the old P-only wheel loop; with the integral PID (ADR-015)
+                # the measured smooth minimum is ~16 RPM (ADR-016), so slow
+                # Nav2 approach speeds are no longer doubled.
+                factor = nav_low_speed_boost_factor(
+                    peak_rpm, self.nav_min_wheel_rpm, math.hypot(vx, vy), requested_wz,
+                    self.nav_max_xy_speed_mps, self.nav_max_rotation_radps,
+                )
+                if factor > 1.0:
+                    vx *= factor
+                    vy *= factor
+                    requested_wz *= factor
+                    nav_pwm_floor_applied = True
         if is_nav:
             # Nav2's DWB controller already closes the loop on the planned
             # path and goal heading. Adding the manual IMU heading-hold here

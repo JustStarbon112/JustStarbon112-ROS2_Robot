@@ -248,3 +248,33 @@ def test_laser_scan_stamp_is_backdated_to_first_ray():
     assert subtract_duration_from_stamp(10, 50_000_000, 0.0) == (10, 50_000_000)
     # Never manufacture a zero/negative ROS timestamp during startup.
     assert subtract_duration_from_stamp(0, 50_000_000, 0.1) == (0, 50_000_000)
+
+
+# --- Nav2 low-speed boost (ADR-016) -------------------------------------------
+from mecanum_robot.control_logic import nav_low_speed_boost_factor  # noqa: E402
+
+
+def test_nav_boost_lifts_slow_command_to_min_wheel_rpm_not_old_28_rpm():
+    # 0.03 m/s forward -> ~7.2 RPM per wheel; lifted to 16 RPM (old code: 28.2).
+    peak = 0.03 / (2 * math.pi * 0.04) * 60
+    factor = nav_low_speed_boost_factor(peak, 16.0, 0.03, 0.0, 0.25, 1.1)
+    assert factor * peak == pytest.approx(16.0)
+    assert factor * 0.03 == pytest.approx(16.0 * 2 * math.pi * 0.04 / 60)
+
+
+def test_nav_boost_leaves_commands_at_or_above_floor_unchanged():
+    assert nav_low_speed_boost_factor(16.0, 16.0, 0.067, 0.0, 0.25, 1.1) == 1.0
+    assert nav_low_speed_boost_factor(40.0, 16.0, 0.17, 0.0, 0.25, 1.1) == 1.0
+
+
+def test_nav_boost_ignores_near_zero_and_can_be_disabled():
+    assert nav_low_speed_boost_factor(0.5, 16.0, 0.002, 0.0, 0.25, 1.1) == 1.0
+    assert nav_low_speed_boost_factor(7.0, 0.0, 0.03, 0.0, 0.25, 1.1) == 1.0
+
+
+def test_nav_boost_never_exceeds_nav_limits():
+    # Pure rotation 0.1 rad/s with a tiny wheel speed: rotation limit 0.12 caps it.
+    factor = nav_low_speed_boost_factor(5.0, 16.0, 0.0, 0.1, 0.25, 0.12)
+    assert factor == pytest.approx(1.2)
+    factor = nav_low_speed_boost_factor(5.0, 16.0, 0.2, 0.0, 0.22, 1.1)
+    assert factor == pytest.approx(1.1)

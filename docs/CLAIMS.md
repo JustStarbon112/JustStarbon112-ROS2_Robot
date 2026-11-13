@@ -20,6 +20,7 @@
 
 | Khu vực | Agent | Từ | Đến | Kết quả |
 |---|---|---|---|---|
+| `laptop_controller.py`, `control_logic.py`, `robot.yaml`, tests, docs | Claude | 2026-11-14 03:55 | 2026-11-14 04:10 | Xong: ADR-016, `nav_min_wheel_rpm` 16, 243 passed |
 | `scripts/calibrate_mecanum_8_directions.py`, `wheel_pid_store.py`, `wheel_pid.json`, docs | Claude | 2026-11-14 02:55 | 2026-11-14 03:25 | Xong: PID 0.5/2.0, trim 0 (ADR-015); 8 hướng 60 RPM 0 bất thường; sửa lỗi derive_trim |
 | tests (gamepad/control_logic/kinematics/tf_tree/app_probes), `app.py`, `dashboard.py`, `labview_tcp_sender.py`, docs | Claude | 2026-11-14 01:40 | 2026-11-14 02:00 | Xong: 239 passed / 0 failed; probe không còn restart gateway khi timeout; Ctrl+C thoát sạch |
 | dashboard (bỏ UI hiệu chuẩn), `config/camera_*.yaml`, docs | Claude | 2026-11-14 01:00 | 2026-11-14 01:20 | Xong: hiệu chuẩn từ số đo người dùng + mẫu thật (ADR-014), f 627 px, tx 0.0738, yaw +8.26° |

@@ -236,3 +236,16 @@ Không đổi `max_motor_rpm` (motor 72 RPM > 60 RPM, vòng kín còn dư địa
 target = 0 (firmware) nên không mang sai số sang lệnh sau. Ki cao hơn (≥ 2.5) chưa thử; Kp ≥ 1.0 làm săn
 (PWM σ 30–40). Cần kiểm lại khi có tải trên sàn.
 
+---
+
+## ADR-016 — Không thêm "PID Nav2"; sàn tốc độ bánh cho Nav2 = 16 RPM (tham số)
+**Trạng thái:** ACCEPTED · 2026-11-14
+**Bối cảnh:** Chuỗi điều khiển: Nav2 MPPI (vòng kín bám đường) → velocity_smoother → controller
+(NAV: không HeadingHold) → PID tốc độ từng bánh STM32 (ADR-015). Thêm PID ở tầng Nav2 sẽ tạo vòng
+điều khiển chồng lên MPPI. Controller còn một hằng "PWM floor" nâng lệnh Nav2 lên 28.2 RPM/bánh, đặt ra
+khi PID bánh chưa có Ki; với Ki, bánh bám êm từ ~16 RPM (5–12 RPM vẫn kẹt-trượt do cơ khí).
+**Quyết định:** Không thêm PID cho Nav2. Thay hằng bằng tham số `nav_min_wheel_rpm` (mặc định 16.0,
+`robot.yaml`; 0 = tắt) qua hàm thuần `control_logic.nav_low_speed_boost_factor` (vẫn bị giới hạn bởi
+`nav_max_xy_speed_mps`/`nav_max_rotation_radps`). Độ mượt Nav2 tiếp theo chỉnh bằng tham số MPPI/smoother.
+**Hệ quả:** lệnh chậm gần đích chỉ nâng tới ~0.067 m/s thay vì ~0.12 m/s. Cần kiểm trên sàn.
+

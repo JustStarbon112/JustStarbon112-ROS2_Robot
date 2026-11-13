@@ -1,6 +1,6 @@
 # TRẠNG THÁI HIỆN TẠI
 
-> Cập nhật: **2026-11-14 03:40 · Claude**
+> Cập nhật: **2026-11-14 04:10 · Claude**
 > Phase: **3 — đã hiệu chuẩn camera↔LiDAR bằng số đo thật (ADR-014); chờ người dùng nhìn overlay trên app**
 >
 > Sự kiện 2026-11-13: thẻ nhớ Pi hỏng, đã flash lại (Raspberry Pi OS Bookworm). Đã khôi phục toàn bộ
@@ -132,6 +132,8 @@ Kiểm chứng: overlay production trên thùng carton và tấm xốp đều n�
   Bất đối xứng chiều của RL được khâu I bù hết.
 - Chưa kiểm trên sàn có tải.
 - `wheel_trim.json` (trim tự học phía laptop) đặt về 0 — không dùng khi đã có trim hiệu chuẩn.
+- Nav2: không thêm PID (ADR-016). Sàn tốc độ bánh cho lệnh Nav2 chậm 28.2 → 16 RPM (`nav_min_wheel_rpm`);
+  dưới 16 RPM motor kẹt-trượt (`scripts/lowspeed_tracking_2026-11-14.json`). Chưa thử Nav2 trên sàn.
 
 ## 5. Bất biến được giữ
 

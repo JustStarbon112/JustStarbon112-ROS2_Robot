@@ -40,6 +40,36 @@ def in_place_turn_twist(
     return 0.0, 0.0, sign * magnitude
 
 
+def nav_low_speed_boost_factor(
+    peak_wheel_rpm: float,
+    min_wheel_rpm: float,
+    xy_speed_mps: float,
+    wz_radps: float,
+    max_xy_speed_mps: float,
+    max_rotation_radps: float,
+) -> float:
+    """Scale factor (>= 1) lifting a small Nav2 command to the wheels' minimum stable speed.
+
+    Below ~15 RPM the geared motors stick-slip even with the integral wheel
+    PID (measured 2026-11-14: 5-12 RPM targets reached only 8-85 % with PWM
+    jitter 7-50, 16 RPM tracked within 5 % with jitter <= 3, ADR-016).
+    A command whose fastest wheel would run between 1 RPM and
+    ``min_wheel_rpm`` is scaled up so that wheel reaches ``min_wheel_rpm``;
+    the result never exceeds the Nav2 linear/rotation limits.  Returns 1.0
+    (no change) when disabled (``min_wheel_rpm <= 0``) or not needed.
+    """
+    peak = abs(float(peak_wheel_rpm))
+    floor = float(min_wheel_rpm)
+    if floor <= 0.0 or not 1.0 <= peak < floor:
+        return 1.0
+    factor = floor / peak
+    if xy_speed_mps > 1e-6:
+        factor = min(factor, float(max_xy_speed_mps) / float(xy_speed_mps))
+    if abs(wz_radps) > 1e-6:
+        factor = min(factor, float(max_rotation_radps) / abs(float(wz_radps)))
+    return max(1.0, factor)
+
+
 def laser_scan_duration_s(time_increment: float, ray_count: int) -> float:
     """Duration from the first to last ray, as defined by LaserScan metadata."""
     try:

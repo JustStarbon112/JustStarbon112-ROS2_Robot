@@ -15,7 +15,6 @@
 
 | Khu vực | Agent | Bắt đầu | Hết hạn | Việc |
 |---|---|---|---|---|
-| Git history author attribution + GitHub push | OpenCode | 2026-12-12 00:00 | 2026-12-12 02:00 | Đổi attribution `MinhQuan <quan@localhost>` thành GitHub user `MinhQuan1411`, giữ `JustStarbon112` |
 | *(không có claim đang mở)* | | | | |
 
 ## Lịch sử claim (tuỳ chọn, giữ 20 dòng gần nhất)

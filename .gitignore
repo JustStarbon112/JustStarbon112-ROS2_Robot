@@ -12,14 +12,53 @@ build/
 install/
 log/
 logs/
+devel/
+bin/
+lib/
+msg_gen/
+srv_gen/
+build_isolated/
+devel_isolated/
 
-# ROS bag / runtime logs
+# ROS bags and generated files
 *.mcap
 *.db3
+*.pcd
+msg/*Action.msg
+msg/*ActionFeedback.msg
+msg/*ActionGoal.msg
+msg/*ActionResult.msg
+msg/*Feedback.msg
+msg/*Goal.msg
+msg/*Result.msg
+msg/_*.py
+srv/_*.py
 
 # Firmware build artifacts
 firmware/**/build/
 
-# Caches công cụ agent
+# Generated/dynamic reconfigure docs
+*.cfgc
+/cfg/cpp/
+/cfg/*.py
+*.dox
+*.wikidoc
+
+# IDE/tool caches
 .codex/
 .agent-coordination.json
+.project
+.cproject
+CMakeLists.txt.user
+qtcreator-*
+*.user
+*~
+.#*
+
+# Catkin custom files
+CATKIN_IGNORE
+
+# Project planning generated directories
+/planning/cfg
+/planning/docs
+/planning/src

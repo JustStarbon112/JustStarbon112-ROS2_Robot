@@ -871,3 +871,5 @@ dùng bảng riêng đã chốt tại
 3 lớp). Không copy bảng SAS vào `costmap_palette.py` hoặc ngược lại. Rainbow quanh
 robot là scan LiDAR theo intensity, không phải costmap. Khởi động lại `app.py` và
 RViz để nạp palette.
+=======
+# JustStarbon112-ROS2_Robot

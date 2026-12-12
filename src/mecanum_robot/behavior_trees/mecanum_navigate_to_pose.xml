@@ -29,12 +29,14 @@
       <ReactiveFallback name="MecanumRecoveryFallback">
         <GoalUpdated/>
         <RoundRobin name="RecoveryActions">
+          <!-- ADR-025: không Spin — robot chữ nhật xoay giữa hai vật cản thì góc thân quét bán kính 0.24 m và kẹt lại;
+               robot mecanum thoát bằng: xoá costmap (vật cản ma) → chờ (vật động đi qua) → lùi thẳng. -->
           <Sequence name="ClearCostmaps">
             <ClearEntireCostmap name="ClearLocalCostmap-Recovery" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Recovery" service_name="global_costmap/clear_entirely_global_costmap"/>
           </Sequence>
-          <BackUp backup_dist="__BACKUP_DISTANCE__" backup_speed="__BACKUP_SPEED__"/>
-          <Spin spin_dist="__SPIN_DISTANCE__"/>
           <Wait wait_duration="__WAIT_DURATION__"/>
+          <BackUp backup_dist="__BACKUP_DISTANCE__" backup_speed="__BACKUP_SPEED__"/>
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>

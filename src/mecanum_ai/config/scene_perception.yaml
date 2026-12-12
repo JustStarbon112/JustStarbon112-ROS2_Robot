@@ -1,0 +1,70 @@
+# scene_perception — YOLO11n + điểm 3D ⇒ /scene (ADR-027). Mặc định TẮT (MECANUM_PERCEPTION=1 / perception:=true).
+# Calibration camera dùng chung với depth_3d (config/camera_lidar_fusion.yaml của mecanum_robot).
+snapshot_url: http://127.0.0.1:8090/snapshot   # camera_hub cục bộ — không thêm luồng tới Pi
+scan_topic: /scan/local
+cloud_topic: /camera/points_3d
+odom_topic: /odom        # robot chạy/quay ⇒ kiểm nhoè
+scene_topic: /scene
+marker_topic: /scene/markers
+obstacle_topic: /scene/obstacles   # ADR-041: vật YOLO ⇒ VoxelLayer Nav2 (chỉ dùng khi Nav2 chạy với camera_3d)
+status_topic: /scene/status
+rate_hz: 5.0
+rate_hz_ai_busy: 2.0     # khi trợ lý AI đang suy nghĩ (/ai/busy) ⇒ nhường GPU
+rate_hz_nav: 2.0         # khi controller ở mode NAV ⇒ ưu tiên Nav2/control loop
+cloud_max_age_s: 1.0      # cloud camera cũ hơn ⇒ chỉ dùng chấm LiDAR
+person_near_m: 1.2        # cờ person_near (chỉ báo; KHÔNG đổi tốc độ — luật 5)
+
+model:
+  # ADR-119: đo RTX 4050 + onnxruntime-gpu 1.23.2: yolo11n fp32 ~8.3 ms,
+  # yolo11n_fp16 ~6.4 ms; cùng một detection trên snapshot camera thật.
+  # fp16 chỉ +88 MiB VRAM (fp32 +229 MiB) ⇒ mặc định fp16; fp32 giữ để rollback.
+  # Từ vựng trong nhà (thùng, giày, cáp…): yoloe11s_indoor.onnx
+  # (scripts/export_yoloe_onnx.sh; tên lớp đọc từ yoloe11s_indoor.json cạnh file).
+  path: ~/.local/share/mecanum_ai/models/yolo/yolo11n_fp16.onnx   # tạo bằng scripts/yolo_to_fp16.sh (AGPL-3.0)
+  input_size: 640
+  prefer_gpu: true
+  cpu_threads: 4
+
+detect:
+  conf: 0.20             # ADR-111: thu raw thấp; filter mới quyết định nhãn/obstacle
+  iou: 0.5
+  max_det: 30
+  classes: null           # null = cả 80 lớp COCO; vd. [0, 56, 57, 60] = người, ghế, sofa, bàn
+
+# Tiền xử lý TRƯỚC YOLO (frame_quality.py): ảnh đủ sáng giữ nguyên; hơi tối ⇒ chỉ gamma nhẹ (đo: CLAHE/khử nhiễu làm YOLO kém đi);
+# quá tối / nhoè khi đang chạy ⇒ bỏ khung và báo image_quality (không kết luận "trống").
+preprocess:
+  enabled: true
+  dark_luma: 60           # Y trung vị < 60 ⇒ tăng sáng
+  min_luma: 12            # < 12 ⇒ bỏ khung ("tối")
+  target_luma: 80
+  max_gamma_boost: 2.0
+  clahe_clip: 0           # 0 = tắt; thử bằng scripts/eval_preprocess.py trước khi bật
+  clahe_grid: 8
+  denoise: false
+  min_sharpness: 15       # phương sai Laplacian; chỉ kiểm khi robot đang chạy/quay
+  blur_check_only_when_moving: true
+
+# Lọc SAU YOLO (scene_geometry.py) — phần giảm nhận nhầm chính.
+# ADR-111: đây là ngưỡng NHÃN cho AI. Nav2 dùng thêm obstacle_min_score bên dưới.
+filter:
+  enabled: true
+  indoor_only: true       # bỏ lớp ngoài trời (máy bay, voi, hươu…)
+  conf_person: 0.40       # người: ưu tiên an toàn, không hạ quá thấp
+  conf_small: 0.45        # cốc, chai, điện thoại… dễ nhầm
+  conf_default: 0.32      # ghế/bàn/ba lô… — thấp hơn trước để không bỏ score 0.35–0.40
+  min_box_px: 20          # cạnh ngắn; 16 nếu cần vật rất nhỏ nhưng dễ báo nhầm hơn
+  confirm_hits: 2         # 2/3 khung: xác nhận nhanh, vẫn lọc detection lóe 1 khung
+  confirm_window: 3
+  match_iou: 0.20         # box rung khi camera/robot di chuyển vẫn khớp
+  obstacle_min_score: 0.45 # ngưỡng riêng cho /scene/obstacles → Nav2 costmap
+  size_check: true        # kích thước 3D vô lý ⇒ "có thể là …" (certain=false)
+  person_min_height_m: 1.10   # cloud depth: ghế thấp không được gọi là người
+  person_min_width_m: 0.25
+  person_min_box_aspect: 1.10 # box người đứng cao hơn rộng
+
+# ADR-037: khung "AI đang thấy gì" trong tab Trợ lý AI — đúng ảnh đầu vào YOLO (sau tăng sáng + letterbox 640, viền 114),
+# MJPEG cục bộ http://127.0.0.1:8092/yolo, chỉ mã hoá khi tab đang xem. Không qua DDS.
+preview:
+  enabled: true
+  port: 8092

@@ -1,0 +1,71 @@
+# depth_3d_node — camera + LiDAR 2D → /camera/points_3d (ADR-017). Mặc định TẮT (launch arg camera_3d).
+# Calibration lấy từ ~/.config/mecanum_robot/camera_{intrinsics,lidar_extrinsics}.yaml (ưu tiên)
+# qua config/camera_lidar_fusion.yaml của mecanum_robot — không lặp số hiệu chuẩn ở đây.
+snapshot_url: http://127.0.0.1:8090/snapshot   # camera_hub cục bộ — không mở thêm luồng tới Pi
+scan_topic: /scan/local
+odom_topic: /odom
+cloud_topic: /camera/points_3d
+status_topic: /camera/depth_3d/status
+frame_id: base_link
+imu_topic: /imu/data
+# ADR-058: bỏ roll/pitch khỏi cloud bằng orientation Madgwick. Mặc định TẮT;
+# không đổi calibration camera–LiDAR, không đổi frame/topic.
+leveling:
+  enabled: true
+  max_imu_age_s: 0.20
+  max_roll_pitch_deg: 20.0
+# Bias khoảng cách của LiDAR C1 (chỉ áp trong depth_3d, KHÔNG đổi /scan cho SLAM/Nav2).
+# Đo thước 2026-11-15: thùng ROG mép trước vỏ LiDAR 80.5 cm (+27.8 mm bán kính = 83.3) vs LiDAR 81.9 ⇒ thiếu 1.4;
+# tấm xốp / thùng ASUS 31 cm ⇒ thiếu 1.5. Trong spec C1 (±30 mm).
+lidar_range_offset_m: 0.014
+# Bù lệch theo hàng ảnh của model (ADR-020) — tạo bằng scripts/calibrate_depth_rows.py; thiếu file ⇒ không bù.
+row_gain_file: ~/.config/mecanum_robot/depth_row_gain.yaml
+
+model:
+  # ADR-033: kind relative (mặc định, fit 1/Z = a·d + b mỗi khung) | metric (DA V2 Metric-Indoor-Small: độ sâu mét,
+  # LiDAR chỉ sửa 1 hệ số thang + EMA ⇒ vẫn phát khi cảnh "phẳng"/ít điểm neo). Tạo model metric: scripts/export_depth_metric.sh.
+  kind: relative
+  metric_path: ~/.local/share/mecanum_ai/models/onnx/depth_metric_indoor_small.onnx
+  path: ~/.local/share/mecanum_ai/models/onnx/model_fp16.onnx   # Depth Anything V2-Small (Apache-2.0)
+  input_width: 266        # bội số 14; ảnh vào đã giải mã ở 320x240
+  input_height: 196
+  # GPU (mặc định): ~6 ms/khung, ~6 % một lõi, nhưng ~1.25 GB RAM (thư viện CUDA — đo 2026-11-15).
+  # CPU (prefer_gpu: false, path model.onnx): ~200 MB RAM nhưng ~200 ms/khung (~0.6 lõi ở 3 Hz).
+  prefer_gpu: true
+  cpu_threads: 4          # chỉ dùng khi không có GPU
+
+rates:
+  moving_hz: 3.0          # robot chạy hoặc đang tạo map
+  idle_hz: 0.5            # robot đứng yên: cảnh gần như không đổi
+  skip_if_abs_wz_above: 0.8   # rad/s — ảnh nhoè + lệch thời gian HTTP
+
+pairing:
+  max_pair_diff_s: 0.25
+  max_scan_age_s: 0.6
+
+fit:
+  # Tắt mặc định (đo 2026-11-15): khi robot kê giá / sàn có hoa văn, điểm "sàn" sai làm fit xấu đi
+  # (rms LiDAR-only ~1 % so với ~3 % khi bật). Chỉ bật khi robot chắc chắn đứng trên sàn phẳng.
+  use_floor: false
+  min_lidar_points: 12
+  inlier_tol_rel: 0.08
+  max_rms_rel: 0.12       # fit kém hơn mức này thì không publish
+  min_spread: 0.15        # điểm LiDAR cùng 1 khoảng cách (vd. tấm bìa sát camera) ⇒ chỉ chỉnh độ lệch
+  prior_max_age_s: 120    # dùng thang đo của khung tốt trong 2 phút gần nhất
+
+cloud:
+  step_px: 8              # lưới thưa trên ảnh 640x480 (~4800 tia trước lọc)
+  min_range_m: 0.25
+  max_range_m: 3.0
+  min_height_m: 0.03      # bỏ sàn
+  max_height_m: 0.60      # chiều cao robot + biên
+  voxel_m: 0.05
+  # ADR-033: lọc pixel "bay" ở biên vật (độ sâu nhảy > ngưỡng/pixel model). Đo 2026-11-18 (thùng 2 m): 0.06 bỏ ~12 % điểm THẬT ở
+  # mép thùng, không bớt điểm sau thùng (DA V2 biên đã sắc) ⇒ để TẮT; bật (vd. 0.08) nếu thấy vật cản ma ở biên trong RViz/costmap.
+  edge_rel_thresh: 0.0
+  rgb: false              # true: thêm màu ảnh vào cloud (xem trong RViz 3D)
+
+metric:                   # chỉ dùng khi model.kind = metric
+  ema_alpha: 0.3
+  max_jump: 0.15          # thang nhảy > 15 % so với EMA ⇒ bỏ (chấp nhận sau 3 lần liên tiếp)
+  max_age_s: 300

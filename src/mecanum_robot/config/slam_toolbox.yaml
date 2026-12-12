@@ -18,9 +18,9 @@ slam_toolbox:
     throttle_scans: 1
     # 20 Hz TF tracks 20 Hz odometry without flooding RViz over Wi-Fi.
     transform_publish_period: 0.025
-    # Refresh the occupancy grid at 4 Hz, below the 7 Hz scan target.
-    # Pose/TF cadence is separate; this only affects map visualization.
-    map_update_interval: 0.25
+    # ADR-045: phát lại TOÀN BỘ occupancy grid mỗi 1 s (trước 0.25 s = 4 Hz làm controller/costmap_visualizer/RViz nặng khi map lớn).
+    # Pose/TF của SLAM không phụ thuộc giá trị này; mesh map trên RViz vốn chỉ dựng lại ≤ 0.5 Hz.
+    map_update_interval: 1.0
     resolution: 0.05
     max_laser_range: 12.0
     min_laser_range: 0.1
@@ -28,19 +28,19 @@ slam_toolbox:
     # slam_toolbox async mode is designed to keep only the newest scan. A large
     # queue builds scan latency and can leave every queued scan older than the
     # available TF window when the Pi-to-laptop tunnel jitters.
-    scan_queue_size: 1
+    scan_queue_size: 3   # ADR-050 chống lag/chồng map
     # Humble slam_toolbox adds this timeout to the map->odom TF stamp. A value
     # of 1.5 s made that transform appear ~1.2 s in the future during live
     # operation, while scan and odom TF were current. Keep the standard short
     # lookup timeout; /scan/local is already held until odom->laser is ready.
-    transform_timeout: 0.2
+    transform_timeout: 0.5   # ADR-050 chống lag/chồng map
     tf_buffer_duration: 30.0
     stack_size_to_use: 40000000
     use_scan_matching: true
     use_scan_barycenter: true
     # Match scans more frequently so LiDAR corrects encoder drift/slip earlier.
-    minimum_travel_distance: 0.02
-    minimum_travel_heading: 0.035
+    minimum_travel_distance: 0.10   # ADR-050 chống lag/chồng map
+    minimum_travel_heading: 0.10   # ADR-050 chống lag/chồng map
     scan_buffer_size: 10
     scan_buffer_maximum_scan_distance: 10.0
     link_match_minimum_response_fine: 0.10

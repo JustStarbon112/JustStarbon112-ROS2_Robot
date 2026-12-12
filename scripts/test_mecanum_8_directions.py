@@ -93,6 +93,9 @@ DIRECTIONS = {
     "forward_right": (1, 0, 0, 1),
     "reverse_left": (-1, 0, 0, -1),
     "reverse_right": (0, -1, -1, 0),
+    # Quay tại chỗ (2026-11-20): chỉ chạy khi gọi rõ --directions rotate_left,rotate_right.
+    "rotate_left": (-1, 1, -1, 1),
+    "rotate_right": (1, -1, 1, -1),
 }
 
 # Canonical body twists (vx, vy, wz) used for the kinematics cross-check.
@@ -105,6 +108,8 @@ CANONICAL_TWIST = {
     "forward_right": (1.0, -1.0, 0.0),
     "reverse_left": (-1.0, 1.0, 0.0),
     "reverse_right": (-1.0, -1.0, 0.0),
+    "rotate_left": (0.0, 0.0, 1.0),
+    "rotate_right": (0.0, 0.0, -1.0),
 }
 
 # Opposite legs pair up so the robot ends near where it started.
@@ -613,6 +618,10 @@ def main():
     ap.add_argument("--report", type=str,
                     default=str(Path(__file__).resolve().with_name("8dir_report_latest.json")),
                     help="where to write the JSON report")
+    ap.add_argument("--pid", action="store_true",
+                    help="2026-11-20: bật PID bánh (PIDEN,1) — đo như khi lái thật (vòng kín)")
+    ap.add_argument("--gains", type=str, default=None,
+                    help="kp,ki,kd cho cả 4 bánh (vd. 0.5,2.0,0 từ wheel_pid.json trên laptop) — container không có file này")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the convention check + planned commands, do not move")
     args = ap.parse_args()
@@ -637,7 +646,7 @@ def main():
     if unknown:
         print(f"Unknown directions: {unknown}")
         return 2
-    run_list = [d for d in RUN_ORDER if d in wanted]
+    run_list = [d for d in RUN_ORDER if d in wanted] + [d for d in wanted if d not in RUN_ORDER]
 
     if args.dry_run:
         print("\nDry run - planned commands (no motion):")
@@ -710,6 +719,15 @@ def main():
         if not safety_clear:
             print("STM32 safety interlock did not clear within 3 s - aborting.")
             return 1
+        if args.gains:
+            kp, ki, kd = (float(v) for v in args.gains.split(","))
+            for _w in ("FL", "FR", "RL", "RR"):
+                WHEEL_PID[_w] = (kp, ki, kd)
+        if args.pid:
+            node.reset_pid()
+            node.send("PIDEN,1")
+            node.pump(0.3)
+            report["meta"]["pid_forced"] = True
         if idle is not None and int(idle.get("pid_enabled", 0)) == 1:
             print("WARNING: pid_enabled=1 (closed loop) - floor probes will not "
                   "reflect open-loop behaviour.")

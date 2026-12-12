@@ -35,7 +35,20 @@ MECANUM_HARDWARE_MODE=local python3 app.py      # phần cứng cắm thẳng v�
 # Deploy sang Pi rồi khởi động lại gateway
 ./scripts/deploy_to_pi.sh
 ssh quan@192.168.137.67 'cd ~/DoAn_XeTuHanh_ROS2 && docker rm -f mecanum_hardware_gateway; ./pi/run_gateway.sh'
+
+# Khởi động lại toàn hệ (dừng sạch rồi chạy, không build)
+./run_robot.sh --stop && ./run_robot.sh --skip-build
+
+# Đo màu costmap tĩnh so với ảnh tham chiếu (ADR-137)
+python3 scripts/costmap_palette_match.py
 ```
+
+SAS map editor (sửa map + xem trước costmap trước khi Nav2) là web tĩnh trong `mecanum_robot/sas_map_editor_web/`, do dashboard
+phục vụ ở `127.0.0.1:8765` (`sas_map_editor.py`; mở bằng nút SAS trong tab Bản đồ). Sửa file web ⇒ cập nhật `SHA256SUMS` +
+`PATCH_NOTES.md` cạnh đó (test khoá hash). Test JS chạy bằng Node trong pytest; một số test dùng Chrome headless.
+
+Bảng màu costmap có **một nguồn hai bản**: `sas_map_editor_web/pre_nav_palette.js` (SAS) ↔ `costmap_palette.py` (RViz qua
+`costmap_visualizer`). Đổi một bên phải đổi bên kia — test khoá trùng từng byte.
 
 Firmware có test C++ riêng ở `firmware/tests/` (stub trong `firmware/tests/stubs`); xem `firmware/README.md`.
 

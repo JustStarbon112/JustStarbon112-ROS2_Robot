@@ -49,7 +49,7 @@ import numpy as np
 
 # base_link -> laser (urdf/mecanum_robot.urdf.xacro, laser_joint). Used only
 # when the live TF is unavailable (offline CLI use).
-DEFAULT_LASER_IN_BASE_XYZ = (0.1028, 0.0, 0.1800506)
+DEFAULT_LASER_IN_BASE_XYZ = (0.1028, 0.0, 0.185)  # scan plane, measured 2026-11-15 (ADR-018)
 # camera_link origin in the laser frame along X (CAD 0.155 - laser 0.1028).
 DEFAULT_CAMERA_TX_IN_LASER = 0.052
 

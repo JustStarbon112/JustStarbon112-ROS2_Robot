@@ -3,11 +3,15 @@ __pycache__/
 *.pyc
 *.pyo
 .pytest_cache/
+*.egg-info/
+*.bak
+*.bak.*
 
 # Colcon build artifacts
 build/
 install/
 log/
+logs/
 
 # ROS bag / runtime logs
 *.mcap

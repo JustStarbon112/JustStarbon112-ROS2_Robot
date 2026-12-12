@@ -9,6 +9,8 @@ import numpy as np
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
+from lifecycle_msgs.msg import Transition
+from lifecycle_msgs.srv import ChangeState, GetState
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
 from robot_localization.srv import SetPose
@@ -24,6 +26,7 @@ import tf2_ros
 
 from .control_logic import (
     MANUAL_PWM_MIN,
+    MANUAL_PWM_MAX,
     controller_telemetry_is_fresh,
     merge_gateway_status,
     synthesize_links_from_raw,
@@ -32,6 +35,7 @@ from .qos import COMMAND_QOS, ENCODER_QOS, SENSOR_QOS, STATE_QOS
 
 
 class RosSignals(QObject):
+    rviz_initial_pose = pyqtSignal(float, float, float)     # ADR-042: 2D Pose Estimate từ RViz (x, y, yaw) ⇒ nhớ vị trí ban đầu
     esp32 = pyqtSignal(dict)
     stm32 = pyqtSignal(dict)
     gateway = pyqtSignal(dict)
@@ -46,12 +50,48 @@ class RosSignals(QObject):
     global_costmap = pyqtSignal(object)
     global_plan = pyqtSignal(object)
     error = pyqtSignal(str)
-    labview_tcp = pyqtSignal(dict)
+    ai_reply = pyqtSignal(dict)       # ADR-030: trợ lý AI → khung chat
+    ai_action = pyqtSignal(dict)      # ADR-030: AI nhờ dashboard (goto điểm đến, đồng bộ STOP)
+    ai_voice_state = pyqtSignal(dict)       # giọng nói: đang nghe / nghe thấy / nhận dạng / đọc
+    ai_voice_level = pyqtSignal(int, list)  # biểu đồ sóng: nguồn 0=bạn/1=AI, mức 0..1
+    ai_map_reply = pyqtSignal(dict)         # tool chỉnh bản đồ: AI nhận xét map + thông số làm sạch (ADR-036)
+    scene = pyqtSignal(dict)                # /scene: vật YOLO + khoảng cách (khung "AI đang thấy gì", ADR-037)
+    scene_status = pyqtSignal(dict)         # /scene/status: thời gian tiền xử lý/YOLO, chất lượng ảnh
+    ai_voice_transcript = pyqtSignal(dict)  # câu nhận dạng được từ micro
+    ai_request = pyqtSignal(str)            # /ai/request (gõ hoặc giọng nói) — tab Kiểm thử ghi tỷ lệ lệnh đúng
 
 
 class DashboardRosNode(Node):
     def __init__(self):
-        super().__init__("mecanum_dashboard")
+        # ADR-012 + đo 2026-11-21 (WSL Mirror): với Discovery Server +
+        # ROS_SUPER_CLIENT, participant rclpy có parameter services (mặc định)
+        # KHÔNG khớp publisher Pi — đo 0 mẫu/6 s, trong khi cùng node tạo với
+        # start_parameter_services=False nhận 31 mẫu/6 s và `ros2 topic echo`
+        # (vốn tắt service) nhận đủ 5 Hz. Dashboard không dùng `ros2 param`
+        # nên tắt service là an toàn, không đụng ROS graph hay safety.
+        super().__init__("mecanum_dashboard", start_parameter_services=False)
+        # Để Discovery Server đăng ký participant này TRƯỚC khi tạo ~30
+        # subscription: nếu tạo ngay, nhiều endpoint bị bỏ sót (đo 0 mẫu với
+        # 3 subscription khi không pre-spin, 50/179/96 mẫu khi có).
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self, timeout_sec=0.05)
+        # ADR-090: lifecycle CLI (`ros2 lifecycle`) là participant ngắn hạn,
+        # qua Discovery Server thường không thấy /get_state, /change_state đúng lúc
+        # (log 2026-11-28 20:24: Node not found dù `ros2 node list` thấy node).
+        # Dashboard đã có participant sống suốt app ⇒ tạo sẵn client ở đây để
+        # fallback transition trực tiếp, không phụ thuộc CLI/daemon.
+        self._lifecycle_lock = threading.Lock()
+        self._lifecycle_clients: dict[str, tuple] = {}
+        for name in (
+            "map_server", "amcl", "controller_server", "smoother_server",
+            "planner_server", "behavior_server", "bt_navigator",
+            "waypoint_follower", "velocity_smoother", "collision_monitor",
+        ):
+            self._lifecycle_clients[name] = (
+                self.create_client(GetState, f"/{name}/get_state"),
+                self.create_client(ChangeState, f"/{name}/change_state"),
+            )
         self.signals = RosSignals()
         self.command_pub = self.create_publisher(String, "/robot/command", COMMAND_QOS)
         # Keep operator teleop separate from Nav2's velocity-smoother output.
@@ -92,13 +132,7 @@ class DashboardRosNode(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
-        self.labview_tcp_config_pub = self.create_publisher(
-            String, "/robot/labview/tcp_config", rviz_mode_qos
-        )
         self.route_status_pub = self.create_publisher(String, "/robot/nav2/route_status", COMMAND_QOS)
-        self.create_subscription(
-            String, "/robot/labview/tcp_status", self.on_labview_tcp_status, COMMAND_QOS
-        )
         # Publish the dashboard's selected owner for Pi-side clients such as
         # the MIT HTTP bridge. Transient-local lets a newly restarted bridge
         # immediately learn the current mode; laptop_controller is still the
@@ -112,7 +146,28 @@ class DashboardRosNode(Node):
         self.create_subscription(
             Bool, "/robot/mit/request", self.on_mit_enable_request, COMMAND_QOS
         )
+        # ADR-084: latch trạng thái opt-in để controller khởi động sau vẫn biết.
+        self.slam_teleop_smoothing_pub = self.create_publisher(
+            Bool, "/robot/slam_teleop_smoothing", rviz_mode_qos
+        )
         self.rviz_mode_pub = self.create_publisher(String, "/robot/rviz_frame_mode", rviz_mode_qos)
+        # ADR-030: trợ lý AI local (node mecanum_ai/ai_assistant). Bật/tắt latched để node khởi động sau vẫn biết.
+        self.ai_enabled_pub = self.create_publisher(Bool, "/ai/enabled", rviz_mode_qos)
+        self.ai_request_pub = self.create_publisher(String, "/ai/request", STATE_QOS)
+        self.create_subscription(String, "/ai/reply", self._on_ai_json(self.signals.ai_reply), STATE_QOS)
+        self.create_subscription(String, "/ai/action", self._on_ai_json(self.signals.ai_action), STATE_QOS)
+        self.ai_voice_pub = self.create_publisher(Bool, "/ai/voice/enable", rviz_mode_qos)
+        self.ai_context_pub = self.create_publisher(String, "/ai/context", rviz_mode_qos)
+        self.ai_map_request_pub = self.create_publisher(String, "/ai/map/request", 10)
+        self.create_subscription(String, "/scene", self._on_ai_json(self.signals.scene), 1)
+        self.create_subscription(String, "/scene/status", self._on_ai_json(self.signals.scene_status),
+                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
+        self.create_subscription(String, "/ai/map/reply", self._on_ai_json(self.signals.ai_map_reply), 10)
+        self.ai_tts_pub = self.create_publisher(Bool, "/ai/voice/tts", rviz_mode_qos)
+        self.create_subscription(String, "/ai/voice/state", self._on_ai_json(self.signals.ai_voice_state), STATE_QOS)
+        self.create_subscription(Float32MultiArray, "/ai/voice/level", self._on_ai_voice_level, 10)
+        self.create_subscription(String, "/ai/voice/transcript", self._on_ai_json(self.signals.ai_voice_transcript),
+                                 STATE_QOS)
         self.rviz_costmap_pub = self.create_publisher(String, "/robot/rviz_costmap_visibility", rviz_mode_qos)
         self.create_subscription(
             String,
@@ -148,15 +203,14 @@ class DashboardRosNode(Node):
         # /robot/hardware/status is momentarily missing.
         self.raw_esp32_time = 0.0
         self.raw_stm32_time = 0.0
-        self.create_subscription(String, "/robot/esp32/telemetry", self.on_esp32, SENSOR_QOS)
-        self.create_subscription(String, "/robot/stm32/telemetry", self.on_stm32, SENSOR_QOS)
-        self.create_subscription(String, "/robot/gateway/status", self.on_gateway, SENSOR_QOS)
-        # Direct Pi gateway: raw ESP32/STM32 frames + raw serial link status.
-        self.create_subscription(String, "/robot/bridge/esp32/rx", self.on_esp32_raw, ENCODER_QOS)
-        # Best-effort readers interoperate with deployed older Pi images as
-        # well as the newer reliable publishers.
-        self.create_subscription(String, "/robot/bridge/stm32/rx", self.on_stm32_raw, SENSOR_QOS)
-        self.create_subscription(String, "/robot/hardware/status", self.on_hardware_status, SENSOR_QOS)
+        # 2026-11-19: các subscription trạng thái ESP32/STM32 được giữ trong danh sách để TẠO LẠI khi im lặng quá lâu
+        # (Discovery Server khởi động lại lúc tunnel rớt ⇒ dashboard có thể không khớp lại, đèn OFFLINE mãi).
+        self.status_subscriptions = []
+        self.status_resubscribe_count = 0
+        self.last_status_resubscribe = time.monotonic()
+        self.status_node_started = time.monotonic()
+        self._create_status_subscriptions()
+        self.create_timer(1.0, self.check_status_streams)
         self.create_subscription(String, "/robot/gamepad/status", self.on_gamepad, SENSOR_QOS)
         self.create_subscription(Odometry, "/odom", self.on_odom, SENSOR_QOS)
         self.create_subscription(LaserScan, "/scan/local", self.on_fusion_scan, SENSOR_QOS)
@@ -173,10 +227,9 @@ class DashboardRosNode(Node):
         self.create_subscription(
             PoseWithCovarianceStamped, "/amcl_pose", self.on_amcl_pose, SENSOR_QOS
         )
-        # RViz's generic 2D Goal Pose tool publishes PoseStamped on /goal_pose;
-        # Nav2's GoalTool sends the same intent directly to its action server.
-        # Bridge the generic tool so both RViz goal tools reach one planner.
-        self.create_subscription(PoseStamped, "/goal_pose", self.on_goal_pose, SENSOR_QOS)
+        # ADR-031: RViz "2D Goal Pose" phát /robot/rviz_goal_pose (rviz/*.rviz). Trước đây là /goal_pose — nhưng
+        # bt_navigator Humble tự nghe /goal_pose, cộng với cầu này ⇒ Nav2 nhận 2 goal mỗi lần bấm. Giờ chỉ một chủ gửi goal.
+        self.create_subscription(PoseStamped, "/robot/rviz_goal_pose", self.on_goal_pose, SENSOR_QOS)
         # RViz's Nav2 Goal tool talks directly to bt_navigator, bypassing this
         # dashboard's action client. Observe both action status topics so the
         # dashboard can lock out joystick control for externally sent goals.
@@ -201,6 +254,14 @@ class DashboardRosNode(Node):
         # topic keeps the IMU panel stable when the tunnel has a short hiccup;
         # /imu/data_raw is still published by the Pi for diagnostics.
         self.create_subscription(Imu, "/imu/data", self.on_imu, SENSOR_QOS)
+        # Tab "Kiểm thử & Báo cáo" (phiếu giao đề tài mục 5): đo độ trễ dữ liệu khi tới laptop — chỉ ghi khi đang đo.
+        self.latency_probe = None
+        self.latest_odom_raw_pose = None
+        self.create_subscription(LaserScan, "/scan", lambda m: self._probe_age("LiDAR /scan", m.header.stamp), SENSOR_QOS)
+        self.create_subscription(Imu, "/imu/data_raw", lambda m: self._probe_age("IMU /imu/data_raw", m.header.stamp),
+                                 SENSOR_QOS)
+        self.create_subscription(Odometry, "/odom_raw", self._on_odom_raw, SENSOR_QOS)
+        self.create_subscription(String, "/ai/request", lambda m: self.signals.ai_request.emit(str(m.data)), 10)
         self.create_subscription(Temperature, "/imu/temperature", self.on_imu_temperature, SENSOR_QOS)
 
         # Nav2 NavigateToPose action client so the dashboard can send goals and
@@ -230,9 +291,61 @@ class DashboardRosNode(Node):
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.last_odom_twist = (0.0, 0.0, 0.0)
+        # Latest raw odometry pose for motion-test drift comparison.  This is
+        # updated independently of the GUI throttle so a result callback sees
+        # a sample close to the goal completion time.
+        self.latest_odom_pose = None
         self.create_timer(0.15, self.emit_map_pose)
         self.create_timer(0.5, self.emit_nav2_ready)
         self.create_timer(0.25, self.emit_gateway)
+
+    @staticmethod
+    def _wait_lifecycle_future(future, timeout: float):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not future.done():
+            time.sleep(0.02)  # rclpy.spin() ở thread app đang xử lý response
+        if not future.done():
+            return None
+        try:
+            return future.result()
+        except Exception:
+            return None
+
+    def lifecycle_state_id(self, name: str, timeout: float = 4.0) -> int:
+        """ADR-090: đọc state lifecycle qua client có sẵn của dashboard."""
+        pair = self._lifecycle_clients.get(name)
+        if not pair:
+            return 0
+        client = pair[0]
+        with self._lifecycle_lock:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline and not client.service_is_ready():
+                time.sleep(0.02)
+            if not client.service_is_ready():
+                return 0
+            response = self._wait_lifecycle_future(
+                client.call_async(GetState.Request()), timeout
+            )
+        return int(response.current_state.id) if response else 0
+
+    def lifecycle_transition(self, name: str, transition_id: int,
+                             timeout: float = 10.0) -> bool:
+        """ADR-090: gửi configure/activate trực tiếp, không qua `ros2 lifecycle` CLI."""
+        pair = self._lifecycle_clients.get(name)
+        if not pair:
+            return False
+        client = pair[1]
+        with self._lifecycle_lock:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline and not client.service_is_ready():
+                time.sleep(0.02)
+            if not client.service_is_ready():
+                return False
+            request = ChangeState.Request(
+                transition=Transition(transition=int(transition_id))
+            )
+            response = self._wait_lifecycle_future(client.call_async(request), timeout)
+        return bool(response and response.success)
 
     def on_fusion_scan(self, msg: LaserScan) -> None:
         stamp_s = float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
@@ -291,21 +404,6 @@ class DashboardRosNode(Node):
             item.status in active_states for item in message.status_list
         )
         self.signals.nav_goal_active.emit(any(self._nav_action_active.values()))
-
-    def on_labview_tcp_status(self, message: String) -> None:
-        try:
-            payload = json.loads(message.data)
-        except (TypeError, json.JSONDecodeError):
-            payload = {"status": message.data}
-        self.signals.labview_tcp.emit(payload)
-
-    def configure_labview_tcp(self, host: str = "", port: int = 5000, enabled: bool = True) -> None:
-        message = String()
-        message.data = json.dumps(
-            {"host": host, "port": int(port), "enabled": bool(enabled)},
-            separators=(",", ":"),
-        )
-        self.labview_tcp_config_pub.publish(message)
 
     @staticmethod
     def _grid_snapshot(message: OccupancyGrid) -> dict:
@@ -392,6 +490,50 @@ class DashboardRosNode(Node):
         if ready != self._last_nav2_ready:
             self._last_nav2_ready = ready
             self.signals.nav2_ready.emit(ready)
+
+    STATUS_SILENT_S = 8.0          # không có bản tin trạng thái nào trong chừng này giây ⇒ coi như mất khớp DDS
+    STATUS_RESUBSCRIBE_COOLDOWN_S = 15.0
+
+    def _create_status_subscriptions(self) -> None:
+        specs = (
+            ("/robot/esp32/telemetry", self.on_esp32, SENSOR_QOS),
+            ("/robot/stm32/telemetry", self.on_stm32, SENSOR_QOS),
+            ("/robot/gateway/status", self.on_gateway, SENSOR_QOS),
+            # Direct Pi gateway: raw ESP32/STM32 frames + raw serial link status.
+            ("/robot/bridge/esp32/rx", self.on_esp32_raw, ENCODER_QOS),
+            # Best-effort readers interoperate with deployed older Pi images as
+            # well as the newer reliable publishers.
+            ("/robot/bridge/stm32/rx", self.on_stm32_raw, SENSOR_QOS),
+            ("/robot/hardware/status", self.on_hardware_status, SENSOR_QOS),
+        )
+        self.status_subscriptions = [self.create_subscription(String, topic, cb, qos) for topic, cb, qos in specs]
+
+    def last_status_time(self) -> float:
+        return max(self.controller_esp32_time, self.controller_stm32_time, self.controller_status_time,
+                   self.pi_hardware_time, self.raw_esp32_time, self.raw_stm32_time)
+
+    def status_resubscribe_due(self, now: float) -> bool:
+        """True khi mọi nguồn trạng thái ESP32/STM32 im lặng > STATUS_SILENT_S (kể cả chưa từng có) và đã qua cooldown."""
+        reference = self.last_status_time() or self.status_node_started
+        return (now - reference > self.STATUS_SILENT_S
+                and now - self.last_status_resubscribe > self.STATUS_RESUBSCRIBE_COOLDOWN_S)
+
+    def check_status_streams(self) -> None:
+        """Tự hồi: huỷ + tạo lại subscription trạng thái ⇒ endpoint mới được quảng bá lại lên Discovery Server."""
+        now = time.monotonic()
+        if not self.status_resubscribe_due(now):
+            return
+        self.last_status_resubscribe = now
+        self.status_resubscribe_count += 1
+        for sub in self.status_subscriptions:
+            try:
+                self.destroy_subscription(sub)
+            except Exception:  # noqa: BLE001 — đã bị huỷ
+                pass
+        self._create_status_subscriptions()
+        self.get_logger().warn(
+            f"dashboard: {self.STATUS_SILENT_S:.0f} s không nhận trạng thái ESP32/STM32 — tạo lại subscription trạng thái "
+            f"(lần {self.status_resubscribe_count}; thường do Discovery Server vừa khởi động lại khi tunnel rớt)")
 
     def ui_due(self, stream: str, period_s: float) -> bool:
         """Throttle only GUI work; ROS control and safety rates are untouched."""
@@ -568,11 +710,15 @@ class DashboardRosNode(Node):
         })
 
     def on_odom(self, message: Odometry) -> None:
-        if not self.ui_due("odom", 0.10):
-            return
-        q = message.pose.pose.orientation
+        pose = message.pose.pose
+        q = pose.orientation
         # base_link +X is the physical nose, matching the MPU6050 X axis.
         theta = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self.latest_odom_pose = (
+            float(pose.position.x), float(pose.position.y), float(theta)
+        )
+        if not self.ui_due("odom", 0.10):
+            return
         self.last_odom_twist = (
             message.twist.twist.linear.x,
             message.twist.twist.linear.y,
@@ -581,6 +727,21 @@ class DashboardRosNode(Node):
         # Không phát directly ground plot bằng góc/toạ độ odom thật trục nữa, mà
         # chỉ lấy tốc độ. Tọa độ hiển thị phụ thuộc vào map-frame TF và được cập
         # nhật chuyên qua emit_map_pose.
+
+    def _probe_age(self, name: str, stamp) -> None:
+        probe = self.latency_probe
+        if probe is None:
+            return
+        sent = float(stamp.sec) + float(stamp.nanosec) * 1e-9
+        if sent <= 0.0:
+            return
+        probe.add(name, self.get_clock().now().nanoseconds * 1e-9 - sent)
+
+    def _on_odom_raw(self, message: Odometry) -> None:
+        pose = message.pose.pose
+        q = pose.orientation
+        theta = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self.latest_odom_raw_pose = (float(pose.position.x), float(pose.position.y), float(theta))
 
     def on_imu_temperature(self, message: Temperature) -> None:
         if math.isfinite(message.temperature):
@@ -658,7 +819,7 @@ class DashboardRosNode(Node):
     def set_control_mode(self, mode: str) -> None:
         """Mirror the dashboard mode to remote input bridges over DDS."""
         value = str(mode).strip().upper()
-        if value not in ("STOP", "MANUAL", "MIT", "AUTO", "NAV"):
+        if value not in ("STOP", "MANUAL", "MIT", "AUTO", "NAV", "NL"):
             value = "STOP"
         self.control_mode_pub.publish(String(data=value))
 
@@ -668,6 +829,42 @@ class DashboardRosNode(Node):
 
     def set_mit_enabled(self, enabled: bool) -> None:
         self.mit_enabled_pub.publish(Bool(data=bool(enabled)))
+
+    def set_slam_teleop_smoothing(self, enabled: bool) -> None:
+        """ADR-084: publish latched opt-in state for laptop_controller."""
+        self.slam_teleop_smoothing_pub.publish(Bool(data=bool(enabled)))
+
+    def _on_ai_voice_level(self, msg) -> None:
+        data = list(msg.data)
+        if len(data) >= 2:
+            self.signals.ai_voice_level.emit(int(data[0]), [float(v) for v in data[1:]])
+
+    @staticmethod
+    def _on_ai_json(signal):
+        def callback(msg: String) -> None:
+            try:
+                data = json.loads(msg.data)
+            except json.JSONDecodeError:
+                return
+            if isinstance(data, dict):
+                signal.emit(data)
+        return callback
+
+    def send_ai_map_request(self, payload: dict) -> None:
+        self.ai_map_request_pub.publish(String(data=json.dumps(payload, ensure_ascii=False)))
+
+    def set_ai_enabled(self, enabled: bool) -> None:
+        self.ai_enabled_pub.publish(Bool(data=bool(enabled)))
+
+    def publish_ai_context(self, context: dict) -> None:
+        self.ai_context_pub.publish(String(data=json.dumps(context, ensure_ascii=False)))
+
+    def set_ai_voice(self, mic_on: bool, tts_on: bool) -> None:
+        self.ai_voice_pub.publish(Bool(data=bool(mic_on)))
+        self.ai_tts_pub.publish(Bool(data=bool(tts_on)))
+
+    def send_ai_request(self, text: str) -> None:
+        self.ai_request_pub.publish(String(data=str(text)))
 
     def on_mit_enable_request(self, msg: Bool) -> None:
         self.signals.mit_enable_request.emit(bool(msg.data))
@@ -686,11 +883,20 @@ class DashboardRosNode(Node):
 
     def set_nav_pwm_limit(self, pwm: int) -> None:
         """Set the STM32 final PWM ceiling used only by Nav2 wheel commands."""
-        self.nav_pwm_limit_pub.publish(Int32(data=max(120, min(255, int(pwm)))))
+        self.nav_pwm_limit_pub.publish(Int32(data=max(MANUAL_PWM_MIN, min(MANUAL_PWM_MAX, int(pwm)))))  # ADR-039
 
     def set_manual_pwm_limit(self, pwm: int) -> None:
         """Set the final PWM ceiling for MANUAL joystick/dashboard commands."""
-        self.manual_pwm_limit_pub.publish(Int32(data=max(MANUAL_PWM_MIN, min(255, int(pwm)))))
+        self._manual_pwm_requested = int(pwm)
+        cap = getattr(self, "_mapping_pwm_cap", None)
+        value = int(pwm) if cap is None else min(int(pwm), int(cap))
+        self.manual_pwm_limit_pub.publish(Int32(data=max(MANUAL_PWM_MIN, min(MANUAL_PWM_MAX, value))))
+
+    def set_mapping_speed_cap(self, cap) -> None:
+        """ADR-050: khi SLAM vẽ map, giới hạn tốc độ lái tay (PWM 130 ≈ 39 rpm ≈ 0.16 m/s, quay ≈ 0.7 rad/s) — scan trễ tới 0.3 s
+        qua Wi-Fi + xe chạy/quay nhanh ⇒ scan khớp sai ⇒ map nhòe/chồng. None ⇒ trả lại thanh PWM của người dùng."""
+        self._mapping_pwm_cap = None if cap is None else int(cap)
+        self.set_manual_pwm_limit(getattr(self, "_manual_pwm_requested", MANUAL_PWM_MAX))
 
     def set_nav_speed_limits(self, diagonal_mps: float, lateral_mps: float,
                              rotation_radps: float) -> None:
@@ -740,6 +946,9 @@ class DashboardRosNode(Node):
         # stamp slightly, so publish one corrected copy using latest-TF time.
         # The zero-stamped copy is observed here too, but is not re-published.
         if message.header.stamp.sec != 0 or message.header.stamp.nanosec != 0:
+            q = message.pose.pose.orientation
+            self.signals.rviz_initial_pose.emit(float(message.pose.pose.position.x), float(message.pose.pose.position.y),
+                                                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
             corrected = copy.deepcopy(message)
             corrected.header.stamp.sec = 0
             corrected.header.stamp.nanosec = 0
@@ -848,7 +1057,10 @@ class DashboardRosNode(Node):
         if frame != "map":
             self.signals.error.emit(f"Goal RViz phải ở frame map (đang nhận: {frame}).")
             return
-        self.navigate_to(pose.pose.position.x, pose.pose.position.y, yaw, frame)
+        # ADR-146: tell the dashboard first so a running delivery loop stops its
+        # bookkeeping instead of waiting forever for the preempted goal's result.
+        self.signals.navigation.emit({"status": "external_goal", "detail": "Goal RViz"})
+        self.navigate_to(pose.pose.position.x, pose.pose.position.y, yaw, frame, label="Goal RViz")
 
     def navigate_through_poses(self, poses, frame_id: str = "map", labels=None) -> bool:
         """Ask Nav2 to plan through an ordered list of map-frame poses."""
@@ -958,11 +1170,12 @@ class DashboardRosNode(Node):
                 self.publish_route_status("ACTIVE", route_id=self._route_id,
                                           goal_label=self._route_labels[active_idx], goal_x=x, goal_y=y)
 
-    def navigate_relative(self, distance_m: float, bearing_rad: float = 0.0) -> bool:
+    def navigate_relative(self, distance_m: float, bearing_rad: float = 0.0, yaw_delta_rad: float = 0.0,
+                          label: str = "Goal tương đối") -> bool:
         """Send a map-frame Nav2 goal offset from the robot's current pose.
 
-        ``bearing_rad`` is relative to the robot (+x forward, +y left). The
-        final heading is kept equal to the current heading.
+        ``bearing_rad`` is relative to the robot (+x forward, +y left); ``yaw_delta_rad`` turns the final heading
+        (ADR-031: lệnh ngắn của trợ lý AI khi đang Nav2 — Nav2 + costmap tự tránh vật, MPPI Omni đi ngang/chéo được).
         """
         if not self.nav_client.server_is_ready():
             self.signals.error.emit("Nav2 chưa sẵn sàng (hãy bật Nav2 trước khi gửi goal).")
@@ -981,10 +1194,10 @@ class DashboardRosNode(Node):
             2.0 * (q.w * q.z + q.x * q.y),
             1.0 - 2.0 * (q.y * q.y + q.z * q.z),
         )
-        heading = yaw + float(bearing_rad)
-        goal_x = pose.translation.x + float(distance_m) * math.cos(heading)
-        goal_y = pose.translation.y + float(distance_m) * math.sin(heading)
-        return self.navigate_to(goal_x, goal_y, yaw, frame_id="map")
+        from .nav_goal_math import relative_goal
+        goal_x, goal_y, goal_yaw = relative_goal(pose.translation.x, pose.translation.y, yaw,
+                                                 distance_m, bearing_rad, yaw_delta_rad)
+        return self.navigate_to(goal_x, goal_y, goal_yaw, frame_id="map", label=label)
 
     def cancel_navigation(self) -> None:
         self._goal_generation += 1
@@ -1019,11 +1232,17 @@ class DashboardRosNode(Node):
         )
 
     def _nav_feedback(self, feedback) -> None:
-        pose = feedback.feedback.current_pose.pose
+        fb = feedback.feedback
+        pose = fb.current_pose.pose
+        eta = getattr(fb, "estimated_time_remaining", None)
         self.signals.navigation.emit({
             "status": "feedback",
             "x": float(pose.position.x),
             "y": float(pose.position.y),
+            # ADR-031: hiện dưới bản đồ chuẩn hoá (quãng còn lại, số lần hồi phục, thời gian ước tính)
+            "distance_remaining": float(getattr(fb, "distance_remaining", float("nan"))),
+            "recoveries": int(getattr(fb, "number_of_recoveries", 0)),
+            "eta_s": float(eta.sec + eta.nanosec * 1e-9) if eta is not None else None,
         })
 
     def _nav_result(self, future, goal_handle=None) -> None:

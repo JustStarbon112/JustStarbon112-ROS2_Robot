@@ -53,6 +53,9 @@ knows the current movement direction.
 `VEH,wheel_d_mm,wheelbase_mm,track_mm,ppr,gear,max_rpm`,
 `WATCHDOG,0|1,timeout_ms`, `TEL,period_ms`, `GETCFG`.
 
+> ADR-153: `hardware_bridge` (Pi) tự gửi `SAFETY,1` khi > `laptop_link_timeout_s` (0.45 s) không nhận dòng nào trên
+> `/robot/bridge/stm32/tx` (laptop gửi `HB` 10 Hz), kể cả mode MANUAL; gỡ (`SAFETY,0`) ngay khi lệnh laptop về.
+
 For Nav2 only, laptop appends `nav_pwm_cap` (120–200) as the optional seventh
 CSV field. Firmware `GATEWAY_V3_NAVPWM120_20K_ARMED` reports `fw`, `nav_pwm_active`,
 `nav_pwm_limit`, and `pwm_hz` in STM32 telemetry; the laptop uses these fields to verify the

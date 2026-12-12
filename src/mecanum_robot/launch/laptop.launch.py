@@ -18,20 +18,22 @@ def generate_launch_description():
     robot_description = Command([
         FindExecutable(name="xacro"), " ", xacro_path,
         " camera_tf:=", LaunchConfiguration("camera_tf"),
-        " camera_xyz:=", LaunchConfiguration("camera_xyz"),
-        " camera_rpy:=", LaunchConfiguration("camera_rpy"),
+        # Quote: the pose values contain spaces (and possibly "-0.0"), and
+        # Command() shell-splits the joined string (ADR-019 regression fix).
+        " camera_xyz:='", LaunchConfiguration("camera_xyz"), "'",
+        " camera_rpy:='", LaunchConfiguration("camera_rpy"), "'",
     ])
     return LaunchDescription([
         *stable_graphics_actions(),
         # The 3D robot window is optional (see desktop.launch.py).
         DeclareLaunchArgument("rviz_3d", default_value="false",
                               description="Start the 3D robot RViz window as well"),
-        DeclareLaunchArgument("camera_tf", default_value="false",
-                              description="Add camera TF only with a measured camera pose"),
+        DeclareLaunchArgument("camera_tf", default_value="true",
+                              description="Camera frame + black camera body (ADR-019); false removes it"),
         DeclareLaunchArgument("camera_xyz", default_value="",
-                              description="Measured camera_link xyz in base_link (m), required if camera_tf=true"),
+                              description="camera_link xyz in base_link (m); empty = measured default 0.1766 0 0.140"),
         DeclareLaunchArgument("camera_rpy", default_value="",
-                              description="Measured camera_link roll pitch yaw in base_link (rad), required if camera_tf=true"),
+                              description="camera_link roll pitch yaw (rad); empty = measured default 0 0 0.14415"),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(share, "launch", "state_estimation.launch.py")
@@ -56,10 +58,5 @@ def generate_launch_description():
         Node(
             package="mecanum_robot", executable="gamepad", name="gamepad_driver",
             parameters=[os.path.join(share, "config", "gamepad.yaml")], output="screen",
-        ),
-        Node(
-            package="mecanum_robot", executable="labview_tcp_sender",
-            name="labview_tcp_sender", parameters=[{"host": "", "port": 5000}],
-            respawn=True, respawn_delay=2.0, output="screen",
         ),
     ])

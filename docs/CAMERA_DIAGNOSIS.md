@@ -68,3 +68,24 @@ chạy bằng systemd `mecanum-media.service`, xem `docs/PLAN_CAMERA_LIDAR_AI.md
 
 **Không** bật lại `camera_node` của ROS — nó publish ảnh qua DDS (RELIABLE) và sẽ
 làm nghẽn telemetry như cũ.
+
+---
+
+## 6. Loi portproxy 2026-11-22 (khong phai camera vat ly)
+
+Chay PowerShell admin van bao `Unexpected token 'á»‹nh'` tai dong 24 cua
+`tools/windows/install_camera_portproxy.ps1`. Nguyen nhan: file UTF-8 khong BOM,
+PowerShell 5.1 doc nhu ANSI, byte `0x91` cua `đ` tro thanh dau nhay `‘` va ket thuc
+chuoi `throw 'Khong xac dinh...'` som. Parser dung truoc khi goi netsh.
+
+Da sua: toan bo script ve ASCII, co test `test_windows_installer_is_ascii_only`.
+Sau khi chay lai installer voi quyen admin, verify:
+
+```
+netsh interface portproxy show v4tov4
+curl http://172.30.64.1:8080/snapshot
+curl http://127.0.0.1:8090/state
+```
+
+Ky vong: rule listen `172.30.64.1:8080 -> 192.168.137.67:8080`, snapshot HTTP 200,
+`/state` co `upstream_connected: true` va `frame_age_s < 2`.

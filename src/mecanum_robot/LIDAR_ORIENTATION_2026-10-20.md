@@ -15,7 +15,7 @@ frames all follow it.
 | what | value | why |
 |---|---|---|
 | C1M1 "dead ahead" (driver scan angle 0) | points to the robot **REAR** (same side as the USB cable) | the operator saw the beam drawn 180 deg away from the real one in RViz |
-| `laser` frame | yaw **0 deg**, xyz 0.1028, 0, 0.1800506 | the frame follows the robot convention like the camera, and the scan is rotated to match it |
+| `laser` frame | yaw **0 deg**, xyz 0.1028, 0, **0.185** (đo 2026-11-15, ADR-018; trước 0.1800506) | the frame follows the robot convention like the camera, and the scan is rotated to match it |
 | `/scan/local` (RViz, SLAM, Nav2) | `angle_min` shifted by **+180 deg** (`align_scan_to_robot_frame`) | the raw driver scan counts from the rear; the rotation makes scan angle 0 = the robot's nose, i.e. the same direction as the frame's +X |
 | sector logic (safety) | uses the **raw** scan + `lidar_yaw_offset_deg = 180` | same reason, applied on the raw angles so the clearances look where the robot points |
 | `lidar_visual_link` (housing mesh) | yaw 0, USB towards the rear | that is how the machine is really wired |
@@ -53,7 +53,7 @@ at the 0 deg position of the three axes (X = nose, Y = left, Z = up).
 
 | frame | xyz in base_link | note |
 |---|---|---|
-| `laser` | 0.1028, 0, **0.1800506**, yaw 0 | SCAN ORIGIN = the glass window on the top face of the C1M1 (housing centre 0.1587506 + 21.3 mm). The datasheet puts the device origin at "the rotating center of the range scanner core", so the frame has to be exactly there. |
+| `laser` | 0.1028, 0, **0.185**, yaw 0 (ADR-018, 2026-11-15) | SCAN ORIGIN = middle of the scan window, measured 250 mm above the floor (lid 260 mm); earlier CAD value 0.1800506 put it on the lid. The datasheet puts the device origin at "the rotating center of the range scanner core", so the frame has to be exactly there. |
 | (housing mesh) | drawn 21.2 mm below the frame | on the same `laser` link, so the tree has one frame per component |
 | `imu_link` | 0, 0, **0.138**, yaw 0 | bottom of the MPU6050 board (board 138..142 mm) |
 | `*_wheel_zero_link` | wheel x/y, **-0.0638**, yaw 0 | tyre contact patch (axle -25 mm - 38.8 mm radius) |

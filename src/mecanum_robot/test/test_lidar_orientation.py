@@ -72,7 +72,7 @@ def test_xacro_laser_joint_has_no_yaw_offset():
     # The frame is the scan origin: the glass window on the TOP face of the
     # C1M1 (the housing is 42.5 mm tall, centred 21.2 mm below the frame).
     laser_xyz = [float(v) for v in origin.get("xyz").split()]
-    assert laser_xyz == pytest.approx([0.1028, 0.0, 0.1800506])
+    assert laser_xyz == pytest.approx([0.1028, 0.0, 0.185])  # ADR-018
 
 
 def test_lidar_housing_keeps_connector_at_the_robot_rear():

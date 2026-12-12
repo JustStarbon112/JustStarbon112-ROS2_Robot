@@ -1,0 +1,10 @@
+<library path="mecanum_virtual_layer">
+  <class name="mecanum_virtual_layer/VirtualGeometryLayer"
+         type="mecanum_virtual_layer::VirtualGeometryLayer"
+         base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      Vùng cấm / vùng chi phí từ WKT forms (CIRCLE, LINESTRING, POLYGON).
+      Mặc định plugin không được load; launch arg virtual_layer=true mới bật.
+    </description>
+  </class>
+</library>

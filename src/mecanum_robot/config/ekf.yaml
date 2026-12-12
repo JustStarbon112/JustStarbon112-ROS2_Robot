@@ -1,8 +1,9 @@
 ekf_filter_node:
   ros__parameters:
-    # The laptop missed 30 Hz deadlines under RViz/Nav2 load (35-70 ms
-    # update times); 20 Hz gives TF a steadier cadence for the 7 Hz LiDAR target.
-    frequency: 20.0
+    # The laptop missed 30 Hz then 20 Hz deadlines under RViz/Nav2 load
+    # (measured 50-78 ms update times at 01:07); 10 Hz gives a 100 ms budget.
+    # predict_to_current_time below still keeps odom->base_footprint fresh.
+    frequency: 10.0
     sensor_timeout: 0.25
     # Publish a state prediction at the current laptop time instead of leaving
     # odom->base_footprint at the last sensor timestamp. This removes the
@@ -14,7 +15,9 @@ ekf_filter_node:
     two_d_mode: true
     publish_tf: true
     publish_acceleration: false
-    print_diagnostics: true
+    # Robot_localization inạn mỗi chu kỳ ra stderr; tắt để bớt tải CPU/log
+    # mà không đổi dữ liệu fusion hay TF.
+    print_diagnostics: false
 
     map_frame: map
     odom_frame: odom

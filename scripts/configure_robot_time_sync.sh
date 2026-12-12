@@ -11,6 +11,36 @@ LOCAL_CONF="/tmp/mecanum-laptop-ntp.conf"
 REMOTE_CONF="/tmp/mecanum-pi-timesyncd.conf"
 CHRONY_BACKUP="/etc/chrony/chrony.conf.mecanum-backup"
 
+# Chu kỳ hỏi giờ ngắn: mặc định timesyncd giãn tới 2048 s (34 phút) ⇒ đo 2026-11-18 Pi lệch +137 ms dù báo "synced".
+PI_TIMESYNCD_CONF='[Time]
+NTP=10.200.0.1
+FallbackNTP=
+PollIntervalMinSec=16
+PollIntervalMaxSec=64'
+
+# --fix-laptop-chrony: chronyd -x vẫn cộng tần số trong driftfile vào giờ nó PHÁT cho Pi ⇒ đo 2026-11-18 giờ phát lệch
+# đồng hồ hệ thống WSL ~100 ms (Pi tin là đã đồng bộ, NTP chỉ báo -3 ms). Bỏ driftfile ⇒ chronyd phát đúng đồng hồ WSL.
+# Không đụng đồng hồ laptop; an toàn khi app đang chạy (Pi tự slew lại trong vài phút).
+if [[ "${1:-}" == "--fix-laptop-chrony" ]]; then
+    sudo sed -i '/^driftfile/d' /etc/chrony/chrony.conf
+    sudo rm -f /var/lib/chrony/chrony.drift
+    if ! sudo systemctl restart chrony 2>/dev/null; then
+        sudo pkill -x chronyd || true
+        sleep 1
+        sudo chronyd -F 1 -x -f /etc/chrony/chrony.conf
+    fi
+    printf '%s\n' "$PI_TIMESYNCD_CONF" | ssh "$PI_HOST" 'cat > /tmp/mecanum-pi-timesyncd.conf && sudo install -D -m 0644 /tmp/mecanum-pi-timesyncd.conf /etc/systemd/timesyncd.conf.d/99-mecanum.conf && sudo systemctl restart systemd-timesyncd'
+    echo "Đã sửa chronyd laptop + chu kỳ hỏi giờ Pi. Đo lại sau ~3 phút: scripts/measure_pi_clock_offset.py"
+    exit 0
+fi
+
+# --pi-poll-only: chỉ đổi cấu hình timesyncd trên Pi (chronyd laptop đã chạy). An toàn khi app đang chạy:
+# lệch < 0.4 s thì timesyncd chỉnh từ từ (slew), không nhảy giờ.
+if [[ "${1:-}" == "--pi-poll-only" ]]; then
+    printf '%s\n' "$PI_TIMESYNCD_CONF" | ssh "$PI_HOST" 'cat > /tmp/mecanum-pi-timesyncd.conf && sudo install -D -m 0644 /tmp/mecanum-pi-timesyncd.conf /etc/systemd/timesyncd.conf.d/99-mecanum.conf && sudo systemctl restart systemd-timesyncd && sleep 3 && timedatectl timesync-status | grep -E "Server|Offset|Poll"'
+    exit $?
+fi
+
 ros_running=0
 for proc in /proc/[0-9]*; do
     pid=${proc##*/}
@@ -42,7 +72,6 @@ cat >"$LOCAL_CONF" <<'EOF'
 # Serve the laptop's own wall clock to Pi over the point-to-point TUN.
 # Do not load Ubuntu's public NTP pools here: ROS on WSL uses the local
 # system clock, and the Pi must use that exact same clock domain.
-driftfile /var/lib/chrony/chrony.drift
 logdir /var/log/chrony
 pidfile /run/chrony/chronyd.pid
 local stratum 10
@@ -70,11 +99,7 @@ if ! grep -q 'Reference ID.*7F7F0101' <<<"$tracking" \
     exit 1
 fi
 
-cat >"$REMOTE_CONF" <<'EOF'
-[Time]
-NTP=10.200.0.1
-FallbackNTP=
-EOF
+printf '%s\n' "$PI_TIMESYNCD_CONF" >"$REMOTE_CONF"
 scp -q "$REMOTE_CONF" "$PI_HOST:/tmp/mecanum-pi-timesyncd.conf"
 ssh -t "$PI_HOST" 'sudo install -D -m 0644 /tmp/mecanum-pi-timesyncd.conf /etc/systemd/timesyncd.conf.d/99-mecanum.conf && sudo timedatectl set-ntp true && sudo systemctl restart systemd-timesyncd'
 

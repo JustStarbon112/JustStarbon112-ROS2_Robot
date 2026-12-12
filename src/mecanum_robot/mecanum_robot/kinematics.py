@@ -153,7 +153,8 @@ def mass_limited_twist(
 
 
 def angle_pwm_to_twist(angle_deg: float, pwm: int, max_speed: float) -> Tuple[float, float]:
-    speed = max(0, min(255, int(pwm))) / 255.0 * max_speed
+    from .control_logic import pwm_fraction
+    speed = pwm_fraction(pwm) * max_speed          # ADR-039: 100 ⇒ 50 %, 200 ⇒ 100 % tốc độ bánh tối đa
     angle = angle_deg * pi / 180.0
     # Firmware angle: 0 forward, 90 right. ROS +y points left.
     return speed * cos(angle), -speed * sin(angle)
@@ -164,7 +165,8 @@ def twist_to_angle_pwm(vx: float, vy: float, max_speed: float) -> Tuple[float, i
     if speed < 1e-6:
         return 0.0, 0
     angle = (-atan2(vy, vx) * 180.0 / pi) % 360.0
-    pwm = round(min(1.0, speed / max(max_speed, 1e-6)) * 255.0)
+    from .control_logic import PWM_MAX, clamp_pwm
+    pwm = clamp_pwm(min(1.0, speed / max(max_speed, 1e-6)) * PWM_MAX)
     return angle, pwm
 
 

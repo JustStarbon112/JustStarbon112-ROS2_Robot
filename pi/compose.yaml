@@ -7,6 +7,12 @@ services:
     network_mode: host
     ipc: host
     restart: unless-stopped
+    # Giới hạn log (RESOURCE_AUDIT_2026-11-14): tối đa 3 × 10 MB, tránh đầy thẻ nhớ khi chạy lâu.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       ROS_DOMAIN_ID: "17"
       ROS_LOCALHOST_ONLY: "0"

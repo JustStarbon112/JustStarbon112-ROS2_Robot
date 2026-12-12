@@ -7,9 +7,30 @@
        not a dimension extracted from mica2d.DXF. -->
   <xacro:arg name="chassis_thickness" default="0.003"/>
   <xacro:arg name="wheel_width" default="0.037"/>
-  <xacro:arg name="camera_tf" default="false"/>
+  <!-- ADR-019: the camera is a normal component frame (like laser/imu_link).
+       Empty camera_xyz/camera_rpy fall back to the measured pose (ADR-018);
+       app.py passes the operator calibration YAML when it is valid. -->
+  <xacro:arg name="camera_tf" default="true"/>
   <xacro:arg name="camera_xyz" default=""/>
   <xacro:arg name="camera_rpy" default=""/>
+  <xacro:property name="camera_xyz_value" value="${'$(arg camera_xyz)'.strip() or '0.1766 0 0.140'}"/>
+  <xacro:property name="camera_rpy_value" value="${'$(arg camera_rpy)'.strip() or '0 0 0.14415'}"/>
+  <!-- ADR-022: camera_link follows the robot body (X nose, Y left, Z up); the calibrated
+       orientation camera_rpy (R_cal = Rz(y)Ry(p)Rx(r)) lives in camera_optical_joint:
+       R_optical = R_cal * R_opt, R_opt = rpy(-pi/2, 0, -pi/2).  base_link -> camera_optical_frame
+       is therefore exactly what it was before (overlay / 3D cloud unchanged). -->
+  <!-- Chỉ HÌNH camera nâng lên cho khỏi xuyên tấm tầng 3 (xem camera_cad_visual); trục không đổi. -->
+  <xacro:property name="camera_visual_lift_z" value="0.011"/>
+  <xacro:property name="cam_r" value="${float(camera_rpy_value.split()[0])}"/>
+  <xacro:property name="cam_p" value="${float(camera_rpy_value.split()[1])}"/>
+  <xacro:property name="cam_y" value="${float(camera_rpy_value.split()[2])}"/>
+  <xacro:property name="cam_c01" value="${cos(cam_y)*sin(cam_p)*sin(cam_r) - sin(cam_y)*cos(cam_r)}"/>
+  <xacro:property name="cam_c11" value="${sin(cam_y)*sin(cam_p)*sin(cam_r) + cos(cam_y)*cos(cam_r)}"/>
+  <xacro:property name="cam_c20" value="${-sin(cam_p)}"/>
+  <xacro:property name="cam_c21" value="${cos(cam_p)*sin(cam_r)}"/>
+  <xacro:property name="cam_c22" value="${cos(cam_p)*cos(cam_r)}"/>
+  <xacro:property name="camera_optical_rpy_value"
+      value="${'%.9f %.9f %.9f' % (atan2(-cam_c22, cam_c20), atan2(cam_c21, sqrt(cam_c22**2 + cam_c20**2)), atan2(-cam_c11, -cam_c01))}"/>
   <!-- Restore the detailed centered SolidWorks assembly by default. Its body
        mesh has the four exact CAD wheel components split out for animation. -->
   <xacro:arg name="use_complete_cad_visual" default="true"/>
@@ -151,7 +172,7 @@
   <link name="laser">
     <xacro:if value="$(arg use_complete_cad_visual)">
       <visual name="upright_c1m1_cad_visual">
-        <origin xyz="0 0 -0.0212" rpy="0 0 0"/>
+        <origin xyz="0 0 -0.01125" rpy="0 0 0"/>
         <geometry>
           <mesh filename="package://mecanum_robot/meshes/rplidar_c1_upright.stl"
                 scale="0.001 0.001 0.001"/>
@@ -161,20 +182,20 @@
     </xacro:if>
     <xacro:unless value="$(arg use_complete_cad_visual)">
       <visual>
-        <origin xyz="0 0 -0.03035" rpy="0 0 0"/>
+        <origin xyz="0 0 -0.01065" rpy="0 0 0"/>
         <geometry><box size="0.0556 0.0556 0.0413"/></geometry>
         <material name="lidar_dark"/>
       </visual>
       <visual>
-        <origin xyz="0 0 -0.0096" rpy="0 0 0"/>
+        <origin xyz="0 0 0.0101" rpy="0 0 0"/>
         <geometry><mesh filename="package://mecanum_robot/meshes/c1m1_lidar_top.dae"/></geometry>
       </visual>
     </xacro:unless>
     <collision>
       <!-- The collision box still wraps the housing; it is offset down by the
-           half height because the laser frame sits on the TOP face of the
-           C1M1, i.e. on the glass window (see laser_joint). -->
-      <origin xyz="0 0 -0.0212" rpy="0 0 0"/>
+           half height below the housing top, which is 10 mm above the laser
+           frame (scan-window middle, see laser_joint). -->
+      <origin xyz="0 0 -0.01185" rpy="0 0 0"/>
       <geometry><box size="0.0648 0.0561 0.0437"/></geometry>
     </collision>
   </link>
@@ -192,13 +213,17 @@
          under the glass window on the top face, and the datasheet puts the
          device origin at "the rotating center of the range scanner core" -
          the standard ROS practice is to put the laser frame exactly there.
-         The housing is 42.5 mm tall and centred at 0.1587506, so the window
-         plane is at 0.1587506 + 0.0213 = 0.1800506. -->
-    <origin xyz="0.1028 0 0.1800506" rpy="0 0 0"/>
+         MEASURED 2026-11-15 on the real robot (wheels on the floor, base_link is
+         65 mm above the floor): middle of the scan window 250 mm, top of the
+         housing 260 mm, camera lens centre 205 mm above the floor.  So the scan
+         plane is z = 0.185 in base_link and the housing top is 10 mm above this
+         frame (the CAD stack-up 0.1800506 put the frame on the lid and drew the
+         housing 15 mm too low).  ADR-018. -->
+    <origin xyz="0.1028 0 0.185" rpy="0 0 0"/>
   </joint>
 
-  <!-- No camera frame exists in the default tree. Enable only after measuring
-       the mechanical optical-center pose; RGB still travels over HTTP only. -->
+  <!-- Camera frame: see camera_link at the end of this file (ADR-019).
+       RGB still travels over HTTP only. -->
 
   <!-- MPU6050 marker.  The board sits on the top of tier 3, exactly at the
        robot's centre (CAD shows the small parts at CAD x ~ -9 mm, y ~ 0,
@@ -224,10 +249,38 @@
   </joint>
 
   <xacro:if value="$(arg camera_tf)">
-    <link name="camera_link"/>
+    <!-- camera_link = optical centre of the USB camera (measured xyz, ADR-018), axes
+         aligned with the robot body: X forward, Y left, Z up (ADR-022).  The calibrated
+         viewing direction (ADR-014 yaw) is carried by camera_optical_frame.  The black block is
+         the camera body split out of the CAD assembly (scripts/split_cad_camera.py)
+         and expressed in this frame, drawn black like the C1M1. -->
+    <link name="camera_link">
+      <xacro:if value="$(arg use_complete_cad_visual)">
+        <visual name="camera_cad_visual">
+          <!-- Hình nâng 11 mm: tâm ống kính đo thật z 0.140 nằm dưới mặt tấm tầng 3 CAD (z 0.131–0.137) nên
+               hình 27 mm cao bị tấm xuyên qua; nâng để đáy hình ở 0.1375 (ngồi trên tấm). Trục camera_link
+               KHÔNG đổi (vẫn ở tâm ống kính đo được) ⇒ chấm LiDAR/3D không đổi. Lệch ~1 cm số đo↔CAD còn mở. -->
+          <origin xyz="0 0 ${camera_visual_lift_z}" rpy="0 0 0"/>
+          <geometry>
+            <mesh filename="package://mecanum_robot/meshes/camera_cad.stl" scale="0.001 0.001 0.001"/>
+          </geometry>
+          <material name="lidar_dark"/>
+        </visual>
+      </xacro:if>
+      <xacro:unless value="$(arg use_complete_cad_visual)">
+        <visual>
+          <!-- 28 mm deep body behind the lens glass; glass ~4 mm in front of the
+               optical centre (ruler 2026-11-15: LiDAR front edge -> glass 50 mm). -->
+          <origin xyz="-0.010 0.004 ${camera_visual_lift_z}" rpy="0 0 0"/>
+          <geometry><box size="0.028 0.102 0.027"/></geometry>
+          <material name="lidar_dark"/>
+        </visual>
+      </xacro:unless>
+    </link>
     <joint name="camera_joint" type="fixed">
       <parent link="base_link"/><child link="camera_link"/>
-      <origin xyz="$(arg camera_xyz)" rpy="$(arg camera_rpy)"/>
+      <!-- ADR-022: no rotation here - camera_link axes = robot body axes. -->
+      <origin xyz="${camera_xyz_value}" rpy="0 0 0"/>
     </joint>
     <link name="camera_optical_frame"/>
     <joint name="camera_optical_joint" type="fixed">
@@ -239,7 +292,8 @@
            +Z, i.e. it rotated the projected cloud 180 deg in the image plane.
            Verified numerically against the transform used by
            test_camera_lidar_fusion (laser +X -> optical +Z, laser +Y -> optical -X). -->
-      <origin xyz="0 0 0" rpy="-1.57079632679 0 -1.57079632679"/>
+      <!-- ADR-022: the calibrated camera orientation is folded in here (see camera_optical_rpy_value). -->
+      <origin xyz="0 0 0" rpy="${camera_optical_rpy_value}"/>
     </joint>
   </xacro:if>
 

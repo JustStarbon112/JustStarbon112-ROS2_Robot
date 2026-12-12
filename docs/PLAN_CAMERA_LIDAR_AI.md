@@ -354,7 +354,7 @@ mic laptop → VAD (Silero) → ASR (faster-whisper/PhoWhisper)
 
 ### An toàn (không thể bỏ qua)
 - `"dừng/stop"` có **fast-path nhận từ khoá < 100 ms**, không qua LLM.
-- Thêm **mode `NL`** vào arbiter `laptop_controller` (giống cơ chế MIT đã có): chỉ chạy khi dashboard cấp quyền, rời mode = STOP.
+- Thêm **mode `NL`** vào arbiter `laptop_controller` (giống cơ chế MIT đã có): chỉ chạy khi dashboard cấp quyền, rời mode = STOP. **ĐÃ LÀM 2026-11-18 (ADR-030)**: model bonsai-2:9b (Ollama Windows), nút AI + tab "Trợ lý AI", `MECANUM_AI=1`; giọng nói (ASR/TTS) chưa làm.
 - Clamp tốc độ theo `nav_max_xy_speed_mps` / `nav_max_rotation_radps`; `duration_s ≤ 3`.
 - Không hiểu / confidence thấp ⇒ **hỏi lại**, không đoán.
 
@@ -366,6 +366,15 @@ Bộ 30 câu tiếng Việt cố định (tiến/lùi/ngang/xoay/dừng/tới b�
 
 ---
 
+## 8b. Nhận diện vật phía trước — `/scene` (ADR-027, làm 2026-11-17)
+
+**Bật:** `MECANUM_CAMERA_3D=1 MECANUM_PERCEPTION=1 python3 app.py` (lần đầu: `src/mecanum_ai/scripts/export_yolo_onnx.sh`
+tạo `~/.local/share/mecanum_ai/models/yolo/yolo11n.onnx`). YOLO11n (thay YOLO11s ở sơ đồ §3 — đủ cho 640×480, ~0.3 GB VRAM).
+Vị trí lấy từ `/camera/points_3d` hoặc chấm LiDAR; xem `/scene` (JSON), `ros2 topic echo /scene/status`, hộp + nhãn trong RViz 3D.
+Chỉ quan sát. Nghiệm thu §7.4 (sai số < 15 % ở 0.5–3 m, ≥ 3 Hz) **chưa đo** với model thật.
+Tiền xử lý / lọc (2026-11-17, ADR-027 bổ sung): `frame_quality.py` (cổng chất lượng + gamma nhẹ khi tối), lọc lớp/ngưỡng/kích thước/xác nhận
+nhiều khung trong `scene_geometry.py`; cấu hình mục `preprocess:` / `filter:`; đo bằng `scripts/eval_preprocess.py <thư mục ảnh> [--dashboard-crop]`.
+
 ## 9. GIAI ĐOẠN 5 — Ngữ nghĩa & VLM (tuỳ chọn)
 
 - `semantic_map.yaml`: polygon/point → tên địa điểm ("phòng khách", "cửa", "bàn ăn").
@@ -375,7 +384,64 @@ Bộ 30 câu tiếng Việt cố định (tiến/lùi/ngang/xoay/dừng/tới b�
 
 ---
 
+## 9b. Camera + LiDAR 2D → 3D cho SLAM/Nav2 (ADR-017, làm 2026-11-15; B+ ADR-033 2026-11-18)
+
+> ADR-033: cách này = "LiDAR-guided monocular depth" (phương án Gemini đề xuất). Tuỳ chọn mới: `model.kind: metric` (DA V2 Metric-Indoor-Small,
+> export bằng `src/mecanum_ai/scripts/export_depth_metric.sh`), `cloud.edge_rel_thresh`, `cloud.rgb`.
+
+**Bật:** `MECANUM_CAMERA_3D=1 python3 app.py` (thêm `MECANUM_CAMERA_3D_MAPPING=1` khi tạo map để chạy
+octomap; `MECANUM_CAMERA_3D_MAP=<yaml>` để Nav2 dùng map vật cản 3D đã lưu). Không bật ⇒ hệ y hệt cũ.
+**Cài một lần:** `scripts/install_mecanum_ai_env.sh` (venv + onnxruntime-gpu + model, không sudo);
+tuỳ chọn `sudo apt install -y ros-humble-octomap-server`.
+
+```
+Pi ustreamer ─1 luồng─► camera_hub (127.0.0.1:8090) ─► dashboard
+                                   └─ /snapshot ─► depth_3d (Depth Anything V2-S, GPU 6 ms)
+/scan/local ─────────────────────────────────────► quy ra mét (RANSAC + sàn) ─► /camera/points_3d
+   ─► Nav2 local costmap VoxelLayer (0.03–0.60 m) · octomap_server khi tạo map ─► /map_3d_obstacles
+```
+**Số đo 2026-11-15 (robot đứng yên, `tools/measure_resources.py` S5 so với S1):** Pi TX 1.65 vs 1.56 Mbps,
+tun0 88.6 vs 88.7 KB/s, Pi vẫn 1 client video; laptop CPU 10.7 % vs 9.0 % (depth 6 % một lõi);
+depth_3d RSS ~1.3 GB (thư viện CUDA; chế độ CPU ~200 MB nhưng ~200 ms/khung).
+**Hiệu chuẩn bắt buộc trước khi tin số 3D:** pitch camera (`scripts/calibrate_camera_pitch.py`, robot đặt
+xuống sàn + thùng biết chiều cao, hoặc số đo tay). Đã kiểm tra 2026-11-15: +0.2° ± 1° ⇒ pitch 0 của ADR-014 đúng.
+Lưu ý cảnh thử: KHÔNG dùng kệ lưới/vật thưa — LiDAR lọt qua khe đo vật phía sau, camera thấy vật phía trước ⇒ fit hỏng.
+**Đã đo 2026-11-15:** 31 cm sai +5–8 %, 65 cm < 4 % (thùng đặc, robot trên giá). Sau ADR-018: thùng ROG 75.5 cm (thước) ⇒ 3D 72.5–75.0 cm (< 4 %), LiDAR 74.6 cm.
+Cách đo đúng: median theo dải chiều cao của cloud; KHÔNG dùng "nhóm điểm gần nhất" (bị điểm lẻ kéo gần, đã gây số sai 47 cm). Camera thấp hơn LiDAR 4 cm (z 0.1401).
+**Nghiệm thu còn lại:** sai số 3D ở 1.5–2 m (robot trên sàn, thùng trước tường đặc); mặt bàn hiện trong local costmap; tạo map 1 phòng
+và lưu `map3d.bt` (`ros2 run octomap_server octomap_saver_node --ros-args -p octomap_path:=map3d.bt`)
++ `ros2 run nav2_map_server map_saver_cli -t /map_3d_obstacles -f <tên>_3d`.
+
+---
+
 ## 10. BẢNG CHỌN MODEL AI LOCAL (để bạn xem xét, chưa cần quyết bây giờ)
+
+### 10.0 Cập nhật 2026-11-14 — dựa trên số đo thật (`docs/RESOURCE_AUDIT_2026-11-14.md`)
+
+Lúc nặng nhất (app + overlay + Nav2): laptop CPU 24 %/20 luồng, WSL còn ~4.8 GB RAM, **VRAM còn ~4.6 GB**;
+Pi chỉ dùng 0.5/7.8 GB. AI chạy trên laptop nên **không thêm tải Wi-Fi/tunnel**: lệnh NL là JSON vài trăm byte,
+câu hỏi "thấy gì" chỉ lấy 1 ảnh `/snapshot` (~40 KB) qua HTTP, không qua DDS.
+
+Từ 03/2026 đã có **Qwen3.5 small** (0.8B/2B/4B/9B, đa phương thức sẵn, gọi tool tốt) — thay Qwen2.5 ở bảng dưới:
+
+| Vai trò | Khuyến nghị mới | Bộ nhớ ~ | Chạy ở |
+|---|---|---|---|
+| LLM hiểu lệnh **và** trả lời "trước mặt có gì" | **Qwen3.5-4B** Q4_K_M, `num_ctx` 4096 (một model thay cả LLM + VLM) | ~3.4 GB VRAM | GPU |
+| Dự phòng nhẹ | Qwen3.5-2B Q4 | ~2 GB VRAM | GPU |
+| ASR tiếng Việt | PhoWhisper-small hoặc faster-whisper small, int8, 4 luồng | ~0.5 GB RAM | **CPU** (để dành VRAM) |
+| VAD + từ khoá "dừng" | Silero VAD + fast-path từ khoá (ADR-005) | nhỏ | CPU |
+| TTS | Piper `vi_VN` | nhỏ | CPU |
+
+Tổng VRAM thường trực ~3.5–3.8 GB < 4.6 GB còn trống (chừa ~0.8 GB cho RViz/Windows). Không chọn 9B
+(~6.6 GB, vượt VRAM ⇒ tràn sang CPU/RAM ⇒ đơ).
+
+Chống đơ: (1) toàn bộ layer trên GPU (`ollama ps` phải báo 100 % GPU); (2) `OLLAMA_NUM_PARALLEL=1`,
+`OLLAMA_MAX_LOADED_MODELS=1`; (3) node AI là process riêng, gọi Ollama bất đồng bộ, không chung executor với
+dashboard/controller; (4) `.wslconfig` `memory=12GB`; (5) chạy `tools/measure_resources.py` kịch bản S5 = S4 + AI
+để xác nhận. Lưu ý: hỗ trợ ảnh (vision) của Qwen3.5 trên Ollama cần kiểm tra lại khi cài; nếu chưa chạy được
+thì dùng llama.cpp server, hoặc tạm trả lời "thấy gì" bằng `/scene` (YOLO + LiDAR) của Phase 3.
+Chốt model bằng benchmark 30 câu tiếng Việt (§10.4): so Qwen3.5-4B, Qwen3.5-2B và một model nhỏ của Gemma.
+Bảng 10.1–10.3 bên dưới giữ để tham khảo lịch sử (lập 2026-11-10).
 
 VRAM thực tế: 6 GB, Windows đang chiếm ~1 GB ⇒ còn **~5 GB**. WSL RAM 7.6 GB (có thể nâng lên 12 GB trong `.wslconfig`).
 
@@ -473,7 +539,8 @@ Tôi đưa checklist + code mẫu, bạn tự paste.
   độ tuổi mẫu end-to-end.
 - Log gần nhất: Pi NTP offset khoảng +0,838 ms, IMU đầu tiên −1 ms; một delta +104 ms xuất hiện
   sau đó. Cần quan sát tính lặp lại trước khi sửa NTP hoặc DDS.
-- RViz ghi một lần TF extrapolation 49,9 ms, xấp xỉ chu kỳ EKF 20 Hz. Bản `/scan/visual` được
+- RViz ghi một lần TF extrapolation 49,9 ms, xấp xỉ chu kỳ EKF 20 Hz **lúc đó** (từ 2026-11-25
+  01:15 EKF đã hạ 10 Hz sau log `Failed to meet update rate` 50–78 ms; `/scan/visual` vẫn giữ nguyên). Bản `/scan/visual` được
   backdate 200 ms để tăng dư địa TF; `/scan/local` dùng cho SLAM/Nav2 giữ timestamp kiểm tra chính xác.
 
 | Rủi ro | Xác suất | Giảm thiểu |
@@ -512,4 +579,72 @@ Tôi đưa checklist + code mẫu, bạn tự paste.
 
 ---
 
-*Hết kế hoạch. File này chỉ để đọc — chưa có thay đổi nào được áp dụng lên robot.*
+## 15. Bổ sung 2026-11-22 — costmap sát Ảnh 1 mà vẫn giữ NAT
+
+- Giữ nguyên NAT baseline, tạm bỏ Mirror: ảnh vẫn đi HTTP thẳng qua `:8080`, DDS/telemetry qua `tun0`.
+- LUT byte 0..255 thống nhất cho preview: `0` xám sáng, `1..252` dải `1 + 97*(c-1)/251` xanh→đỏ,
+  `253` cyan, `254` magenta, `255` nền tối. Hàm cloud/mesh cũ nhận level 0..100 nên giữ riêng
+  `costmap_cost_rgb()` để không phá RViz; hàm mới `costmap_byte_rgb()` là nguồn duy nhất của preview.
+- Inflation Nav2 dùng EDT Euclid: `d ≤ inscribed ⇒ 253`, else `252·exp(−k(d−inscribed))` tới `inflation_radius`.
+  Bộ chốt sau 3/12 vòng: `inscribed 0.140 m` (giữ footprint vật lý 0.36×0.28 m), `inflation 0.350 m`,
+  `scaling 23.03` (gần `ln(252/2)/(0.35−0.14) = 23.03`). Ghi vào global/local/MPPI, có `.bak`.
+- Làm sạch: lỗ/khe mảnh trong vật đặc lấp theo component (không lấp phòng/hành lang), mảnh vụn cách
+  `< 2×inscribed` được nối, tường biên nắn Douglas–Peucker ε 1.5–3 px + snap 0/45/90° + Bresenham 2–3 ô.
+  Guardrail hành lang không cho hẹp thêm > 0.05 m; preview và Nav2 cùng dùng grid đã làm sạch.
+- Script headless `tools/nav2_costmap_iterate.py` đo a–f bằng OpenCV/run-length trên palette lấy mẫu từ
+  `reference/costmap_target_2026-11-16.png`, xuất `debug_out/iter_N_{map,costmap,compare}.png` + metrics.
+  Không dùng nhận diện ảnh trực tiếp; sai lệch được báo bằng số thay vì “nhìn bằng mắt”.
+
+---
+
+## 16. Bổ sung 2026-11-23 — IMU-aided perception fusion (ADR-058)
+
+- **Không hiệu chuẩn lại camera–LiDAR.** Dùng nguyên `camera_intrinsics.yaml`, `camera_lidar_extrinsics.yaml`
+  và TF `imu_link` trong URDF; chỉ thêm bước bù chuyển động ở tầng perception.
+- **Deskew LiDAR** (`laptop_controller`, `scan_deskew_enabled=true` (ADR-059)): gyro Z từ `/imu/data` +
+  body twist `/odom`, đưa từng tia về thời điểm tia đầu rồi re-bin về đúng lưới góc cũ. Nếu IMU cũ,
+  scan thiếu tia, hoặc yaw/translation vượt ngưỡng ⇒ dùng scan gốc. Safety sector/watchdog vẫn dùng range thô.
+- **Level cloud camera** (`depth_3d`, `leveling.enabled=true` (ADR-059)): bỏ roll/pitch bằng orientation
+  `/imu/data` (Madgwick), giữ yaw; TF tĩnh `base_link←imu_link`. Thiếu IMU/TF, quaternion xấu, hoặc
+  nghiêng quá ngưỡng ⇒ trả cloud gốc.
+- **Weight camera/YOLO** (`map_change`, `imu_weighting_enabled=true` (ADR-059)): `motion_quality` từ gyro,
+  tốc độ `/odom`, tuổi IMU; chỉ giảm trọng số camera/YOLO (`min_camera_scale=0.25`), **không** giảm LiDAR.
+- **Madgwick:** orientation level là output `/imu/data`; gyro deskew là `angular_velocity` filter
+  chuyển tiếp từ IMU thô. `use_mag=False` ⇒ yaw không tuyệt đối; không dùng yaw làm heading toàn cục.
+- **Thứ tự nghiệm thu:** bật từng lớp, đo tường thẳng khi quay tại chỗ → mặt sàn/vật thấp → 2 vật cản
+  trước mặt với camera+YOLO. S5 (AI pose smoother) và S6 (dashboard chi tiết) chỉ làm sau khi có số đo
+  chứng minh `/amcl_pose` jitter hoặc cần hiển thị.
+
+### 16.1 Nhận diện fusion đang hoạt động (script kiểm tra nhanh)
+
+Fusion **không tạo topic/TF mới**; nó chỉ đổi nội dung `/scan/local`, `/camera/points_3d` và trọng số
+bên trong `map_change`. Có thể chạy script chỉ-đọc sau khi đã mở stack (không đổi config, không restart node):
+
+```bash
+~/imu_fusion_check.sh
+```
+
+Script đúng env ROS (`ROS_DOMAIN_ID=17`, Discovery Server `10.200.0.1:11812`, `ROS_SUPER_CLIENT=TRUE`),
+đọc 3 status với QoS phù hợp (`BEST_EFFORT` cho gateway/depth, `RELIABLE` cho `/perception/path_status`),
+rồi in bảng: `scan_deskew_applied/reason/yaw_span/valid_ratio`, `leveled/level_reason/roll/pitch`,
+`imu_weighting/motion_quality/camera_scale/localized`. Dấu hiệu fusion **đang có tác dụng**:
+
+| Lớp | Dấu hiệu |
+|---|---|
+| LiDAR | `scan_deskew_applied=true`, `reason=ok`, `yaw_span>0`, `valid_ratio>=0.85` |
+| Camera | `leveled=true`, `reason=ok`, roll/pitch đổi theo nghiêng |
+| Weighting | `imu_weighting=true`, `motion_quality<1`, `camera_scale→0.25` (cần `localized=true`) |
+
+Khi leveling đã bật nhưng `depth_3d` chưa xử lý cloud đầu tiên, status là `leveled=false`,
+`level_reason=waiting`; `disabled` chỉ xuất hiện khi `leveling.enabled=false`. Nhãn này được chỉnh
+2026-11-23 00:50 để tránh nhầm cờ tắt lúc mới khởi động.
+
+Lưu ý quan trọng đã đo 2026-11-23: gyro ICM-20948 vẫn tốt, nhưng driver tự hiệu chuẩn bias
+(`bias_adapt_rate=0.002`, `stationary_gyro_dps=0.35 deg/s`) hấp thụ chuyển động xoay chậm. Vì vậy muốn
+thấy dấu hiệu ở bảng trên khi xoay tay cần tốc độ `>0.08 rad/s` (~4.6 deg/s), hoặc tạm đặt
+`ros2 param set /icm20948 bias_adapt_rate 0.0` rồi trả lại sau khi đo. Script cũng phân biệt 3 trường hợp:
+chưa bật flag, đã bật nhưng chưa có tín hiệu hoạt động, và stack chưa chạy.
+
+---
+
+*Hết kế hoạch. File này chỉ để đọc — phần mục 15–16 là bổ sung đã áp dụng 2026-11-22/23.*

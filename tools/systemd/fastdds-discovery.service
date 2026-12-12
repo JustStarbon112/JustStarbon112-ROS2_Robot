@@ -5,10 +5,10 @@ Documentation=file:///usr/local/sbin/fastdds-discovery.sh
 # Restart=always retries if tun0 is briefly absent during boot/resume.
 After=network-online.target pi-tunnel.service
 Wants=network-online.target pi-tunnel.service
-# The SSH TUN interface is removed and recreated when pi-tunnel.service
-# reconnects. Restart this participant together with the tunnel so Fast DDS
-# cannot remain attached to the previous tun0 interface instance.
-PartOf=pi-tunnel.service
+# 2026-11-19: KHÔNG còn PartOf=pi-tunnel.service. Khi tunnel rớt (vd. Pi sụt áp) systemd từng khởi động lại server này
+# theo tunnel ⇒ server mới mất toàn bộ bảng discovery ⇒ dashboard không khớp lại, ESP32/STM32 báo OFFLINE mãi.
+# Socket UDP vẫn sống khi tun0 bị xoá/tạo lại cùng IP 10.200.0.1, nên server giữ nguyên trạng thái qua mỗi lần tunnel nối lại.
+# Nếu tiến trình chết thật: Restart=always + pi-tunnel-keepalive (kiểm cổng 11812 mỗi 30 s) tự bật lại.
 StartLimitIntervalSec=0
 
 [Service]

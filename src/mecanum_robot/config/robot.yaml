@@ -7,12 +7,20 @@ hardware_bridge:
     stm32_baud: 115200
     lidar_yaw_offset_deg: 180.0
     esp32_encdir: -1,1,-1,1
+    # ADR-153: không nhận HB/lệnh laptop quá ngưỡng ⇒ Pi gửi SAFETY,1 (STM32 dừng bánh khi tunnel đứng).
+    laptop_link_timeout_s: 0.45
 scan_throttle:
   ros__parameters:
     # SLLIDAR Standard mode produces about 10 scans/s. Token bucket targets an
     # average 7 Hz over the Pi-to-laptop tunnel; depth-1 QoS drops stale scans.
     rate_hz: 7.0
     decimate: 2
+    # ADR-118: clean range/speckle on the Pi before the tunnel. Keep disabled
+    # until the raw /scan_full safety comparison passes; hardware_bridge uses
+    # /scan_full directly, so enabling this never changes the safety source.
+    filter_enabled: false
+    filter_speckle_distance_m: 0.30
+    filter_speckle_window: 2
 icm20948:
   ros__parameters:
     i2c_bus: 1
@@ -43,8 +51,15 @@ robot_controller:
     # Nav2 commands slower than this wheel speed are lifted to it (motors
     # stick-slip below ~15 RPM; ADR-016). 0 disables. Was fixed 28.2 RPM.
     nav_min_wheel_rpm: 16.0
+    # ADR-146: only commands below BOTH thresholds are zeroed as noise.
+    nav_tiny_cmd_xy_mps: 0.008
+    nav_tiny_cmd_wz_radps: 0.03
     lidar_yaw_offset_deg: 180.0
     nav_scan_timeout_s: 0.75
+    # ADR-150: drop scans the tunnel delivered > 0.35 s later than the 30 s
+    # baseline (clock offset cancels out) from /scan/local; 0 disables.
+    scan_max_extra_latency_s: 0.35
+    scan_latency_window_s: 30.0
     # ESP32 firmware applies esp32_encdir before publishing RPM and counts.
     # Keep downstream odometry/RPM relay at identity to avoid flipping twice.
     encoder_polarity: [1, 1, 1, 1]
@@ -65,12 +80,19 @@ robot_controller:
     scan_kalman_measurement_variance: 0.01
     scan_kalman_innovation_gate_m: 0.3
     scan_kalman_reset_after_s: 0.5
+    # ADR-058: IMU deskew LiDAR. Mặc định TẮT — bật sau khi đo tường thẳng
+    # khi quay tại chỗ; không đổi safety sectors (vẫn dùng range thô).
+    scan_deskew_enabled: true
+    scan_deskew_max_imu_age_s: 0.15
+    scan_deskew_max_yaw_span_rad: 0.35
+    scan_deskew_max_translation_m: 0.15
+    scan_deskew_min_valid_ratio: 0.85
     nav_max_xy_speed_mps: 0.25
     nav_max_lateral_speed_mps: 0.18
     nav_max_rotation_radps: 1.1
     nav_speed_scale: 1.0
     nav_pwm_limit: 200
-    manual_pwm_limit: 140
+    manual_pwm_limit: 100     # ADR-039: thang 100 (≈30 rpm) – 200 (≈60 rpm)
 usb_camera:
   ros__parameters:
     device: /dev/video0

@@ -69,6 +69,7 @@ done
 
 exec docker run --name "$container_name" \
   --restart unless-stopped \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
   --network host \
   --ipc host \
   --group-add dialout \

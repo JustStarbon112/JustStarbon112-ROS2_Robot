@@ -56,6 +56,7 @@ from PyQt5.QtWidgets import QApplication
 
 from .dashboard import Dashboard
 from .ros_bridge import DashboardRosNode
+from .dds_health import sanitized_dds_env, ensure_fastdds_profile, resolve_workspace
 
 
 def spin_ros_node(node: DashboardRosNode) -> None:
@@ -336,6 +337,24 @@ def prepare_screen_layout(app: QApplication, workspace: Path) -> tuple[dict, tup
     return config_paths, geometry, str(temp_dir)
 
 
+def parse_status_probe(stdout: str) -> dict | None:
+    """JSON trạng thái từ ``ros2 topic echo --field data``: dòng JSON đầu tiên (bỏ dấu ``---`` ROS in sau mỗi mẫu).
+
+    Trước 2026-11-18 code gọi ``json.loads`` trên cả stdout ``<JSON>\\n---`` ⇒ luôn lỗi ⇒ app coi gateway hỏng và khởi động
+    lại Pi gateway (reset UART ESP32/STM32) ở MỌI lần mở.
+    """
+    for line in str(stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict):
+                return data
+    return None
+
+
 def pi_hardware_status_visible(workspace: Path, discovery_endpoint: str) -> bool:
     """Check that the laptop receives live status from the Pi ROS bridge.
 
@@ -349,15 +368,10 @@ def pi_hardware_status_visible(workspace: Path, discovery_endpoint: str) -> bool
     setup_file = workspace / "install" / "setup.bash"
     if not setup_file.exists():
         return False
-    env = os.environ.copy()
-    env["ROS_DOMAIN_ID"] = "17"
-    env["ROS_LOCALHOST_ONLY"] = "0"
-    env["ROS_DISCOVERY_SERVER"] = discovery_endpoint
     # Fast DDS Discovery Server regular clients only receive matched endpoint
     # discovery. The ROS CLI topic probe must be a super-client so it can
     # resolve remote topic names/types before creating its subscription.
-    env["ROS_SUPER_CLIENT"] = "TRUE"
-    env["FASTRTPS_DEFAULT_PROFILES_FILE"] = str(workspace / "tools/fastdds/laptop.xml")
+    env = sanitized_dds_env(discovery_endpoint, os.environ, workspace)
     command = (
         "source /opt/ros/humble/setup.bash && "
         f"source {shlex.quote(str(setup_file))} && "
@@ -386,7 +400,9 @@ def pi_hardware_status_visible(workspace: Path, discovery_endpoint: str) -> bool
             return False
         if result.returncode == 0:
             try:
-                status = json.loads(result.stdout.strip())
+                status = parse_status_probe(result.stdout)
+                if status is None:
+                    raise ValueError("không có JSON trạng thái")
                 esp_age = status.get("esp32_age_s")
                 stm_age = status.get("stm32_age_s")
                 esp_live = (
@@ -409,7 +425,21 @@ def pi_hardware_status_visible(workspace: Path, discovery_endpoint: str) -> bool
     return False
 
 
-def pi_stm32_command_subscriber_visible(workspace: Path, discovery_endpoint: str) -> bool:
+COMMAND_MATCH_PROBE = r"""
+import sys, time, rclpy
+from std_msgs.msg import String
+from mecanum_robot.laptop_controller import COMMAND_QOS
+rclpy.init()
+node = rclpy.create_node("app_command_path_probe")
+pub = node.create_publisher(String, "/robot/bridge/stm32/tx", COMMAND_QOS)   # chỉ tạo, KHÔNG publish
+deadline = time.monotonic() + float(sys.argv[1])
+while time.monotonic() < deadline and pub.get_subscription_count() == 0:
+    rclpy.spin_once(node, timeout_sec=0.2)
+print(pub.get_subscription_count())
+"""
+
+
+def pi_stm32_command_subscriber_visible(workspace: Path, discovery_endpoint: str, wait_s: float = 8.0) -> bool:
     """Require the Pi UART bridge to be discoverable before enabling controls.
 
     A live hardware-status publisher only proves the Pi -> laptop direction.
@@ -417,37 +447,34 @@ def pi_stm32_command_subscriber_visible(workspace: Path, discovery_endpoint: str
     joystick/Nav2 commands can appear accepted locally while never reaching
     the UART.  Fail closed rather than showing a usable dashboard in that
     one-way DDS state.
+
+    2026-11-19: đo bằng một participant client THƯỜNG tạo publisher (không publish) rồi đọc số subscriber đã KHỚP thật.
+    ``ros2 topic info`` (super-client) từng báo nhầm "0 subscriber" trong khi đường lệnh vẫn thông.
     """
     setup_file = workspace / "install" / "setup.bash"
     if not setup_file.exists():
         return False
-    env = os.environ.copy()
-    env["ROS_DOMAIN_ID"] = "17"
-    env["ROS_LOCALHOST_ONLY"] = "0"
-    env["ROS_DISCOVERY_SERVER"] = discovery_endpoint
-    env["ROS_SUPER_CLIENT"] = "TRUE"
-    env["FASTRTPS_DEFAULT_PROFILES_FILE"] = str(workspace / "tools/fastdds/laptop.xml")
+    env = sanitized_dds_env(discovery_endpoint, os.environ, workspace)
+    # Đây là participant client THƯỜNG (xem docstring); không được là super-client.
+    env.pop("ROS_SUPER_CLIENT", None)
     command = (
         "source /opt/ros/humble/setup.bash && "
         f"source {shlex.quote(str(setup_file))} && "
-        "exec ros2 topic info /robot/bridge/stm32/tx --verbose --no-daemon"
+        f"exec python3 -c {shlex.quote(COMMAND_MATCH_PROBE)} {wait_s:g}"
     )
-    for attempt in range(4):
+    for _attempt in range(2):
         try:
             result = subprocess.run(
                 ["/bin/bash", "-lc", command], cwd=str(workspace), env=env,
-                capture_output=True, text=True, timeout=5.0, check=False,
+                capture_output=True, text=True, timeout=wait_s + 10.0, check=False,
             )
         except subprocess.TimeoutExpired:
-            continue  # one failed attempt; see pi_hardware_status_visible
+            continue                                  # rclpy khởi động chậm: thử thêm một lần
         except (OSError, subprocess.SubprocessError):
             return False
-        if result.returncode == 0:
-            match = re.search(r"(?m)^Subscription count:\s*(\d+)\s*$", result.stdout)
-            if match and int(match.group(1)) > 0:
-                return True
-        if attempt < 3:
-            time.sleep(0.75)
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if result.returncode == 0 and lines and lines[-1].isdigit() and int(lines[-1]) > 0:
+            return True
     return False
 
 
@@ -461,14 +488,7 @@ def pi_sensor_topic_live(
     setup_file = workspace / "install" / "setup.bash"
     if not setup_file.exists():
         return False
-    env = os.environ.copy()
-    env.update({
-        "ROS_DOMAIN_ID": "17",
-        "ROS_LOCALHOST_ONLY": "0",
-        "ROS_DISCOVERY_SERVER": discovery_endpoint,
-        "ROS_SUPER_CLIENT": "TRUE",
-        "FASTRTPS_DEFAULT_PROFILES_FILE": str(workspace / "tools/fastdds/laptop.xml"),
-    })
+    env = sanitized_dds_env(discovery_endpoint, os.environ, workspace)
     command = (
         "source /opt/ros/humble/setup.bash && "
         f"source {shlex.quote(str(setup_file))} && "
@@ -499,8 +519,103 @@ def recreate_pi_gateway(pi_host: str, pi_workspace: str) -> bool:
     return result.returncode == 0
 
 
+PI_BOOT_CLOCK_REMOTE = (
+    # ADR-147: read-only. Pi rebooted by undervoltage starts with a stale clock and only syncs to the
+    # laptop NTP once the tunnel is up; starting Nav2 before that breaks TF (AMCL extrapolation, old scans).
+    "up=$(cut -d. -f1 /proc/uptime); "
+    "echo \"PI_UPTIME=$up\"; "
+    "echo \"PI_THROTTLED=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)\"; "
+    "for i in $(seq 1 60); do "
+    "[ \"$(timedatectl show -p NTPSynchronized --value 2>/dev/null)\" = yes ] && break; "
+    "[ $i = 1 ] && echo PI_WAIT_SYNC; sleep 1; done; "
+    "echo \"PI_SYNC=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)\"; "
+    "echo \"PI_EPOCH=$(date +%s.%N)\""
+)
+
+
+def parse_pi_boot_clock(stdout: str, laptop_epoch: float) -> dict:
+    """Parse ``PI_BOOT_CLOCK_REMOTE`` output (ADR-147)."""
+    info: dict = {}
+    for line in (stdout or "").splitlines():
+        key, _, value = line.strip().partition("=")
+        if key == "PI_UPTIME" and value.isdigit():
+            info["uptime_s"] = int(value)
+        elif key == "PI_THROTTLED":
+            info["throttled"] = value
+        elif key == "PI_SYNC":
+            info["synced"] = value == "yes"
+        elif key == "PI_EPOCH":
+            try:
+                info["offset_s"] = float(value) - float(laptop_epoch)
+            except ValueError:
+                pass
+        elif key == "PI_WAIT_SYNC":
+            info["waited"] = True
+    return info
+
+
+def check_pi_boot_and_clock(pi_host: str) -> dict:
+    """ADR-147: warn when the Pi just rebooted and wait (≤ 60 s) for its clock to sync. Never changes the Pi."""
+    print("[app.py] Kiểm tra Pi: thời gian chạy + đồng bộ đồng hồ với laptop...", flush=True)
+    try:
+        result = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-T",
+             pi_host, f"/bin/bash -lc {shlex.quote(PI_BOOT_CLOCK_REMOTE)}"],
+            timeout=75.0, check=False, capture_output=True, text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        print("[app.py] Không đọc được uptime/đồng hồ Pi qua SSH.", file=sys.stderr, flush=True)
+        return {}
+    # Offset is measured on receipt, so it includes the SSH latency (tens of ms).
+    info = parse_pi_boot_clock(result.stdout, time.time())
+    uptime = info.get("uptime_s")
+    if uptime is not None:
+        if uptime < 600:
+            print(
+                f"[app.py] CẢNH BÁO: Pi vừa khởi động lại {uptime // 60} phút {uptime % 60} giây trước "
+                f"(throttled={info.get('throttled', '?')}). Pi tự khởi động lại thường do nguồn yếu — thay nguồn 5 V/3 A.",
+                file=sys.stderr, flush=True,
+            )
+        else:
+            print(f"[app.py] Pi đã chạy {uptime // 60} phút.", flush=True)
+    offset = info.get("offset_s")
+    if info.get("synced") is False:
+        print("[app.py] CẢNH BÁO: đồng hồ Pi CHƯA đồng bộ sau 60 s; AMCL/Nav2 có thể lỗi TF.",
+              file=sys.stderr, flush=True)
+    if offset is not None:
+        if abs(offset) > 2.0:
+            print(f"[app.py] CẢNH BÁO: đồng hồ Pi lệch laptop {offset:+.1f} s; AMCL/Nav2 sẽ lỗi TF tới khi đồng bộ.",
+                  file=sys.stderr, flush=True)
+        else:
+            print(f"[app.py] Đồng hồ Pi lệch laptop {offset:+.2f} s (OK).", flush=True)
+    return info
+
+
 def main(args=None):
-    workspace = Path(__file__).resolve().parents[3]
+    workspace = resolve_workspace()
+    slam_voxel = False
+    voxel_global = False
+    argv = list(sys.argv[1:] if args is None else args)
+    for index in range(len(argv) - 1, -1, -1):
+        token = argv[index]
+        if token == "--slam-voxel":
+            # ADR-079: chỉ bật node fusion; checkbox trong dashboard mới quyết định bake lúc Save.
+            slam_voxel = True
+            del argv[index]
+        elif token == "--voxel-global":
+            # ADR-080: global VoxelLayer đọc cloud ADR-079; dashboard gửi voxel_global:=true lúc launch Nav2.
+            voxel_global = True
+            del argv[index]
+    if slam_voxel:
+        os.environ["MECANUM_SLAM_VOXEL"] = "1"
+        if os.environ.get("MECANUM_CAMERA_3D", "0") != "1":
+            print("[app.py] --slam-voxel cần MECANUM_CAMERA_3D=1; node fusion sẽ không chạy.",
+                  file=sys.stderr, flush=True)
+    if voxel_global:
+        os.environ["MECANUM_NAV_GLOBAL_VOXEL"] = "1"
+        if os.environ.get("MECANUM_SLAM_VOXEL", "0") != "1":
+            print("[app.py] --voxel-global cần --slam-voxel (cloud /slam/voxel_projected_cloud); "
+                  "sẽ không có VoxelLayer global.", file=sys.stderr, flush=True)
     # Keep the ROS environment correct even when this module is invoked without
     # the root app.py wrapper. The wrapper also exports these values before
     # starting this process; duplicating the invariant here prevents direct
@@ -508,15 +623,49 @@ def main(args=None):
     discovery_endpoint = os.environ.get(
         "MECANUM_DISCOVERY_SERVER", "10.200.0.1:11812"
     ).strip()
-    profile_file = workspace / "tools" / "fastdds" / "laptop.xml"
-    os.environ["ROS_DOMAIN_ID"] = "17"
-    os.environ["ROS_LOCALHOST_ONLY"] = "0"
-    os.environ["ROS_DISCOVERY_SERVER"] = discovery_endpoint
-    os.environ["FASTRTPS_DEFAULT_PROFILES_FILE"] = str(profile_file)
+    profile_file = ensure_fastdds_profile(workspace)
+    # Dùng cùng helper với launcher/probe để không bao giờ truyền cho RViz (C++)
+    # một FASTRTPS_DEFAULT_PROFILES_FILE trỏ file không tồn tại: lỗi đó in ra
+    # `[XMLPARSER Error] realpath failed ... loadDefaultXMLFile` và gây nhiễu log.
+    for _key in (
+        "ROS_DOMAIN_ID", "ROS_LOCALHOST_ONLY", "ROS_DISCOVERY_SERVER",
+        "ROS_SUPER_CLIENT", "FASTRTPS_DEFAULT_PROFILES_FILE",
+        "MECANUM_DDS_PROFILE_MISSING",
+    ):
+        os.environ.pop(_key, None)
+    os.environ.update(sanitized_dds_env(discovery_endpoint, {}, workspace))
+    if not profile_file.is_file():
+        print(
+            f"[app.py] CẢNH BÁO: thiếu profile FastDDS {profile_file}; "
+            "đã bỏ FASTRTPS_DEFAULT_PROFILES_FILE để tránh lỗi XML khi RViz khởi động. "
+            "Discovery qua tunnel sẽ không hoạt động cho tới khi khôi phục file này.",
+            file=sys.stderr, flush=True,
+        )
     setup_file = workspace / "install" / "setup.bash"
     bringup = None
+    camera_3d_proc = None
+    ai_proc = None
+    ai_voice_proc = None
+    # Lần chạy trước bị giết giữa chừng ⇒ dọn nhóm con mồ côi còn ghi trong sổ (khoá một-instance đảm bảo không phải của
+    # phiên đang chạy khác).
+    from . import process_groups
+    leftover = process_groups.stop_registered()
+    if leftover:
+        print(f"[app.py] Đã dọn {len(leftover)} nhóm tiến trình mồ côi của lần chạy trước: {leftover}", flush=True)
+    # ADR-152: Nav2/AMCL/SLAM discover qua server cục bộ mới (không tích participant cũ, không qua tunnel);
+    # node laptop cần Pi dùng cả hai server. Phải đặt TRƯỚC bringup/rclpy.init để mọi tiến trình con kế thừa.
+    from . import local_discovery
+    os.environ.pop(local_discovery.ACTIVE_ENV, None)
+    local_endpoint = local_discovery.start_local_discovery_server()
+    if local_endpoint:
+        os.environ["ROS_DISCOVERY_SERVER"] = local_discovery.laptop_discovery_value(discovery_endpoint)
+        os.environ[local_discovery.ACTIVE_ENV] = "1"
+        print(f"[app.py] Discovery cục bộ {local_endpoint} sẵn sàng: Nav2/AMCL/SLAM không còn phụ thuộc "
+              f"Discovery Server chung {discovery_endpoint} [ADR-152].", flush=True)
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    from .ui_theme import apply_theme
+    apply_theme(app)  # ADR-020: HMI sáng chuẩn công nghiệp
     rviz_config_env, dashboard_geometry, rviz_temp_dir = prepare_screen_layout(app, workspace)
     # When a separate process owns the robot bringup (app2.py / the display
     # station set MECANUM_SKIP_BRINGUP=1) we must not tear down launch trees or
@@ -541,15 +690,20 @@ def main(args=None):
         except PackageNotFoundError:
             slam_available = False
             print("[app.py] CẢNH BÁO: chưa cài slam_toolbox; RViz vẫn mở nhưng chưa vẽ map.")
-        if hardware_mode == "local":
+        if os.environ.get("MECANUM_FREE_DRIVE", "0") == "1":
+            # Lightweight manual free-drive: no AMCL/Nav2/SLAM/RViz/costmap.
+            launch_file = "free_drive.launch.py"
+        elif hardware_mode == "local":
             launch_file = "system.launch.py" if slam_available else "local.launch.py"
         else:
             launch_file = "desktop.launch.py" if slam_available else "laptop.launch.py"
-        labview_args = ""
         camera_tf_args = ""
-        if os.environ.get("MECANUM_CAMERA_TF", "0") == "1":
-            # Operator calibration (~/.config/mecanum_robot, written by the
-            # dashboard calibration panel) wins over the packaged default.
+        if os.environ.get("MECANUM_CAMERA_TF", "1") == "0":
+            # ADR-019: camera_link is a default component frame; opt out explicitly.
+            camera_tf_args = " camera_tf:=false"
+        else:
+            # Operator calibration (~/.config/mecanum_robot) wins over the packaged
+            # default; an invalid file falls back to the URDF's measured default.
             from .camera_lidar_autocal import preferred_calibration_path
             pose_file = Path(preferred_calibration_path(str(
                 Path(get_package_share_directory("mecanum_robot")) / "config" / "camera_lidar_extrinsics.yaml")))
@@ -566,15 +720,18 @@ def main(args=None):
                     raise ValueError("xyz_m/rpy_rad must each have three values")
                 if not all(__import__("math").isfinite(v) for v in xyz + rpy):
                     raise ValueError("pose contains non-finite values")
+                def _fmt(values):
+                    # "-0.0" must never reach xacro's command line (ADR-019 fix).
+                    return " ".join(f"{(v + 0.0):.6g}" if abs(v) > 1e-12 else "0" for v in values)
                 camera_tf_args = (
                     " camera_tf:=true"
-                    f" camera_xyz:={shlex.quote(' '.join(map(str, xyz)))}"
-                    f" camera_rpy:={shlex.quote(' '.join(map(str, rpy)))}"
+                    f" camera_xyz:={shlex.quote(_fmt(xyz))}"
+                    f" camera_rpy:={shlex.quote(_fmt(rpy))}"
                 )
             except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
-                raise RuntimeError(
-                    f"MECANUM_CAMERA_TF=1 requires a valid measured camera pose in {pose_file}: {exc}"
-                ) from exc
+                print(f"[app.py] CẢNH BÁO: pose camera trong {pose_file} không hợp lệ ({exc}); "
+                      "dùng pose đo mặc định của URDF (ADR-019).", flush=True)
+                camera_tf_args = " camera_tf:=true"
         # Remote hardware is the normal operating mode.  Keep the Pi gateway
         # available automatically.  A running container is not sufficient:
         # when the Pi boots before the laptop tunnel, Fast DDS participants can
@@ -582,6 +739,7 @@ def main(args=None):
         # gateway after app.py has brought the tunnel up, before starting local
         # ROS nodes, so all participants join the same discovery server.
         auto_start_pi = os.environ.get("MECANUM_AUTO_START_PI", "1") == "1"
+        gateway_recreated_this_run = False
         if hardware_mode == "remote" and auto_start_pi:
             # SSH administration and gateway recovery must use the stable
             # layer-3 tunnel. The Pi Wi-Fi address is reachable only through
@@ -592,6 +750,32 @@ def main(args=None):
             discovery_endpoint = os.environ.get(
                 "MECANUM_DISCOVERY_SERVER", "10.200.0.1:11812"
             )
+            tunnel_wait_s = float(os.environ.get("MECANUM_PI_TUNNEL_WAIT_S", "15"))
+            tunnel_deadline = time.monotonic() + max(0.0, tunnel_wait_s)
+            while time.monotonic() < tunnel_deadline:
+                if subprocess.run(
+                    ["ping", "-n", "-c", "1", "-W", "2", "10.200.0.2"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                ).returncode == 0:
+                    break
+                time.sleep(1.0)
+            tunnel_ok = subprocess.run(
+                ["ping", "-n", "-c", "1", "-W", "2", "10.200.0.2"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode == 0
+            if not tunnel_ok:
+                print(
+                    f"[app.py] Tunnel tới Pi (10.200.0.2) chưa sẵn sàng sau {tunnel_wait_s:.0f} s; "
+                    "bỏ qua SSH gateway và giữ dashboard để chẩn đoán.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+            if tunnel_ok:
+                check_pi_boot_and_clock(pi_host)
+
             remote_command = (
                 f"cd {shlex.quote(pi_workspace)} && "
                 f"export MECANUM_DISCOVERY_SERVER={shlex.quote(discovery_endpoint)} && "
@@ -610,7 +794,7 @@ def main(args=None):
                 "current_image=$(docker image inspect --format '{{.Id}}' mecanum-robot-humble:local 2>/dev/null || true); "
                 "if [[ -n \"$current_image\" && \"$running_image\" != \"$current_image\" ]]; then "
                 "echo '[app.py] Gateway image mới đã build; tạo lại container để nạp bản MIT mới'; "
-                "./start_gateway.sh --detach; "
+                "./start_gateway.sh --detach; echo \"[app.py] Pi get_throttled=$(vcgencmd get_throttled 2>/dev/null || echo unknown)\"; "
                 "else "
                 # USB devices can disappear and re-enumerate while Docker keeps
                 # the old --device bind. Compare both MCU and LiDAR nodes with
@@ -621,8 +805,8 @@ def main(args=None):
                 "device_epoch=$(( esp32_epoch > lidar_epoch ? esp32_epoch : lidar_epoch )); "
                 "container_epoch=$(date -d \"$(docker inspect --format '{{.Created}}' mecanum_hardware_gateway)\" +%s 2>/dev/null || echo 0); "
                 "if [[ ! \"$device_epoch\" =~ ^[0-9]+$ || ! \"$container_epoch\" =~ ^[0-9]+$ || $device_epoch -gt $container_epoch ]]; then "
-                "echo '[app.py] ESP32/LiDAR USB node is newer than the gateway bind; recreating Pi gateway'; "
-                "./start_gateway.sh --detach; "
+                "echo \"[app.py] ESP32/LiDAR USB node is newer than gateway bind (device_epoch=${device_epoch}, container_epoch=${container_epoch}); recreating Pi gateway\"; "
+                "./start_gateway.sh --detach; echo \"[app.py] Pi get_throttled=$(vcgencmd get_throttled 2>/dev/null || echo unknown)\"; "
                 "else "
                 # Do not restart a healthy Pi gateway on every dashboard
                 # launch. It owns physical I2C devices as well as DDS, so
@@ -630,14 +814,17 @@ def main(args=None):
                 # Keep a correctly configured gateway alive; recreate only
                 # when discovery config or a USB device bind is stale.
                 "echo '[app.py] Pi gateway đã đúng cấu hình và đang chạy; giữ nguyên để tránh ngắt driver I2C'; "
+                # Luôn in trạng thái nguồn Pi ngay cả khi giữ nguyên gateway, để log lần sau
+                # không cần SSH thủ công mới thấy bit under-voltage/throttle (0x50000).
+                "echo \"[app.py] Pi get_throttled=$(vcgencmd get_throttled 2>/dev/null || echo unknown)\"; "
                 "fi; fi; "
                 "else "
                 "echo '[app.py] Recreating Pi gateway to apply the current DDS discovery config'; "
-                "./start_gateway.sh --detach; "
+                "./start_gateway.sh --detach; echo \"[app.py] Pi get_throttled=$(vcgencmd get_throttled 2>/dev/null || echo unknown)\"; "
                 "fi; "
                 "else "
                 "echo '[app.py] Starting Pi gateway'; "
-                "./start_gateway.sh --detach; "
+                "./start_gateway.sh --detach; echo \"[app.py] Pi get_throttled=$(vcgencmd get_throttled 2>/dev/null || echo unknown)\"; "
                 "fi; "
                 "for i in $(seq 1 25); do "
                 "docker inspect --format '{{.State.Running}}' mecanum_hardware_gateway 2>/dev/null | grep -qx true && break; "
@@ -645,41 +832,63 @@ def main(args=None):
                 "done; "
                 "docker inspect --format '{{.State.Running}}' mecanum_hardware_gateway 2>/dev/null | grep -qx true; "
                 "gateway_status=$?; "
-                # Retire the old AI-job relay. LabVIEW is now a telemetry-only
-                # observer; all Nav2 goals originate in this dashboard.
-                "pkill -f '[p]i/labview_tcp_relay.py' >/dev/null 2>&1 || true; "
-                "pkill -f '[p]i/labview_telemetry_proxy.py' >/dev/null 2>&1 || true; "
                 "exit \"$gateway_status\""
             )
             gateway_ssh_ok = False
-            try:
-                result = subprocess.run(
-                    [
-                        "ssh",
-                        "-o", "BatchMode=yes",
-                        "-o", "ConnectTimeout=8",
-                        "-o", "ServerAliveInterval=5",
-                        "-o", "ServerAliveCountMax=2",
-                        "-T",
-                        pi_host,
-                        f"/bin/bash -lc {shlex.quote(remote_command)}",
-                    ],
-                    cwd=str(workspace),
-                    timeout=35,
-                    check=False,
-                )
-                gateway_ssh_ok = result.returncode == 0
-                if result.returncode != 0:
-                    print(
-                        f"[app.py] Không khởi động lại được gateway Pi (SSH exit {result.returncode}); "
-                        "kiểm tra tunnel, Docker và gateway.log.",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                else:
-                    print("[app.py] Pi gateway đã được khởi động sau tunnel.", flush=True)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                print(f"[app.py] Không xác nhận được Pi gateway: {exc}", file=sys.stderr, flush=True)
+            if not tunnel_ok:
+                pass
+            else:
+                for _ssh_attempt in range(2):
+                    try:
+                        result = subprocess.run(
+                            [
+                                "ssh",
+                                "-o", "BatchMode=yes",
+                                "-o", "ConnectTimeout=8",
+                                "-o", "ServerAliveInterval=5",
+                                "-o", "ServerAliveCountMax=2",
+                                "-T",
+                                pi_host,
+                                f"/bin/bash -lc {shlex.quote(remote_command)}",
+                            ],
+                            cwd=str(workspace),
+                            timeout=35,
+                            check=False,
+                            capture_output=True,
+                            text=True,
+                        )
+                        if result.stdout:
+                            for _line in result.stdout.splitlines():
+                                if _line.strip():
+                                    print(_line, flush=True)
+                        gateway_ssh_ok = result.returncode == 0
+                        if gateway_ssh_ok:
+                            print("[app.py] Đã xác nhận Pi gateway qua tunnel.", flush=True)
+                            gateway_recreated_this_run = gateway_recreated_this_run or any(
+                                marker in (result.stdout or "")
+                                for marker in (
+                                    "tạo lại container",
+                                    "recreating Pi gateway",
+                                    "Recreating Pi gateway",
+                                    "Gateway image mới",
+                                )
+                            )
+                            break
+                        print(
+                            f"[app.py] Không khởi động lại được gateway Pi (SSH exit {result.returncode}); "
+                            "kiểm tra tunnel, Docker và gateway.log.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        if result.stderr:
+                            print(result.stderr.strip(), file=sys.stderr, flush=True)
+                    except (OSError, subprocess.TimeoutExpired) as exc:
+                        print(f"[app.py] Không xác nhận được Pi gateway: {exc}", file=sys.stderr, flush=True)
+                        gateway_ssh_ok = False
+                        break
+                    if not gateway_ssh_ok and _ssh_attempt == 0:
+                        time.sleep(5.0)
+
 
             status_visible = (
                 gateway_ssh_ok
@@ -750,13 +959,18 @@ def main(args=None):
             # container resets both USB serial ports and the I2C IMU. The
             # command path is reported independently so it can be diagnosed
             # without interrupting healthy sensor streams on every login.
-            if gateway_ssh_ok and not (status_visible and lidar_visible and imu_visible):
+            if (
+                gateway_ssh_ok
+                and not gateway_recreated_this_run
+                and not (status_visible and lidar_visible and imu_visible)
+            ):
                 print(
                     "[app.py] Khôi phục gateway Pi một lần vì kiểm tra dữ liệu phần cứng/DDS không đạt.",
                     flush=True,
                 )
                 recovered = recreate_pi_gateway(pi_host, pi_workspace)
                 if recovered:
+                    gateway_recreated_this_run = True
                     time.sleep(2.0)
                     status_visible = pi_hardware_status_visible(
                         workspace, discovery_endpoint
@@ -770,6 +984,20 @@ def main(args=None):
                     imu_visible = pi_sensor_topic_live(
                         workspace, discovery_endpoint, "/imu/data_raw", timeout_s=16.0
                     )
+                    if not status_visible:
+                        # ESP32 dò baud + STM32 handshake sau khi container mới lên có thể > 2 s:
+                        # hỏi lại một lần (không tái tạo gateway lần nữa).
+                        time.sleep(5.0)
+                        status_visible = pi_hardware_status_visible(
+                            workspace, discovery_endpoint
+                        )
+                    failed_paths = [
+                        name for name, ok in (
+                            ("/robot/hardware/status (ESP32/STM32)", status_visible),
+                            ("/scan_full (LiDAR)", lidar_visible),
+                            ("/imu/data_raw (IMU)", imu_visible),
+                        ) if not ok
+                    ]
                     if status_visible and lidar_visible and imu_visible:
                         print(
                             "[app.py] Gateway Pi đã phục hồi: ESP32/STM32 telemetry, IMU và LiDAR đều có dữ liệu.",
@@ -777,7 +1005,10 @@ def main(args=None):
                         )
                     else:
                         print(
-                            "[app.py] Gateway đã khởi động lại nhưng còn đường dữ liệu chưa đạt; xem gateway.log và kiểm tra nguồn/cáp/firmware thiết bị.",
+                            "[app.py] Gateway đã khởi động lại nhưng còn đường dữ liệu chưa đạt: "
+                            + ", ".join(failed_paths)
+                            + "; xem `docker logs mecanum_hardware_gateway` trên Pi và kiểm tra nguồn Pi "
+                            "(vcgencmd get_throttled), cáp, firmware.",
                             file=sys.stderr,
                             flush=True,
                         )
@@ -803,15 +1034,91 @@ def main(args=None):
         command = (
             "source /opt/ros/humble/setup.bash && "
             f"source '{setup_file}' && "
-            f"ros2 launch mecanum_robot {launch_file}{labview_args}{camera_tf_args}"
+            f"ros2 launch mecanum_robot {launch_file}{camera_tf_args}"
         )
+        # Repair the Windows portproxy BEFORE launching the camera hub.
+        from .portproxy_check import ensure_camera_portproxy_async
+        ensure_camera_portproxy_async(lambda line: print(line, flush=True))
         bringup = subprocess.Popen(
             ["/bin/bash", "-lc", command],
             cwd=str(workspace),
             start_new_session=True,
             env={**os.environ, **rviz_config_env},
         )
+        process_groups.register(bringup.pid, f"bringup:{launch_file}")
         time.sleep(0.8)
+        if os.environ.get("MECANUM_CAMERA_3D", "0") == "1":
+            # ADR-017: camera_hub giữ 1 luồng duy nhất tới Pi; dashboard xem lại qua hub cục bộ.
+            hub_port = os.environ.get("MECANUM_CAMERA_HUB_PORT", "8090")
+            os.environ.setdefault("MECANUM_CAMERA_URL", f"http://127.0.0.1:{hub_port}/stream")
+            mapping = "true" if os.environ.get("MECANUM_CAMERA_3D_MAPPING", "0") == "1" else "false"
+            # ADR-027: nhận diện vật thể (YOLO11n) — mặc định tắt.
+            perception = "true" if os.environ.get("MECANUM_PERCEPTION", "0") == "1" else "false"
+            # ADR-119: map_change là node AI/numpy nặng; không bật kèm YOLO.
+            # Chỉ bật khi người dùng đặt MECANUM_MAP_CHANGE=1.
+            map_change = "true" if os.environ.get("MECANUM_MAP_CHANGE", "0") == "1" else "false"
+            slam_voxel = "true" if os.environ.get("MECANUM_SLAM_VOXEL", "0") == "1" else "false"
+            camera_3d_proc = subprocess.Popen(
+                ["/bin/bash", "-lc",
+                 "source /opt/ros/humble/setup.bash && "
+                 f"source '{setup_file}' && "
+                 f"ros2 launch mecanum_ai camera_3d.launch.py mapping:={mapping} perception:={perception} "
+                 f"map_change:={map_change} slam_voxel:={slam_voxel} hub_port:={shlex.quote(hub_port)}"],
+                cwd=str(workspace), start_new_session=True, env=dict(os.environ),
+            )
+            process_groups.register(camera_3d_proc.pid, "camera_3d")
+            print(f"[app.py] Camera 3D bật (mapping={mapping}, perception={perception}, "
+                  f"map_change={map_change}, slam_voxel={slam_voxel}); "
+                  f"dashboard xem camera qua {os.environ['MECANUM_CAMERA_URL']}", flush=True)
+    if os.environ.get("MECANUM_AI", "0") == "1":
+        # ADR-030: trợ lý AI (bonsai-2 qua Ollama trên Windows). Chỉ chạy node; model chỉ nạp khi bấm nút AI.
+        ai_proc = subprocess.Popen(
+            ["/bin/bash", "-lc",
+             "source /opt/ros/humble/setup.bash && "
+             f"source '{setup_file}' && "
+             "ros2 run mecanum_ai ai_assistant"],
+            cwd=str(workspace), start_new_session=True, env=dict(os.environ),
+        )
+        process_groups.register(ai_proc.pid, "ai_assistant")
+        venv_python = Path(os.environ.get("MECANUM_AI_VENV_PYTHON", "~/.venvs/mecanum_ai/bin/python")).expanduser()
+        if venv_python.is_file():
+            # Giọng nói (micro WSLg + PhoWhisper + Piper) chạy CPU, ưu tiên thấp, ghim lõi 12–19 như depth_3d.
+            ai_voice_proc = subprocess.Popen(
+                ["/bin/bash", "-lc",
+                 "source /opt/ros/humble/setup.bash && "
+                 f"source '{setup_file}' && "
+                 f"exec nice -n 10 taskset -c 12-19 {shlex.quote(str(venv_python))} -m mecanum_ai.voice_node"],
+                cwd=str(workspace), start_new_session=True, env=dict(os.environ),
+            )
+            process_groups.register(ai_voice_proc.pid, "ai_voice")
+        auto_listen = os.environ.get("MECANUM_AI_ALWAYS_LISTEN", "1") != "0"
+        if auto_listen:
+            ai_hint = "assistant tự nạp model và micro tự lắng nghe; nói trực tiếp"
+        else:
+            ai_hint = "assistant chờ nút AI trên dashboard để bật micro và chuyển NL"
+        print(f"[app.py] Trợ lý AI bật (MECANUM_AI=1): {ai_hint}; "
+              "DỪNG KHẨN để tắt (cài giọng nói: src/mecanum_ai/scripts/install_voice.sh).", flush=True)
+    camera_health_stop = threading.Event()
+    if os.environ.get("MECANUM_CAMERA_3D", "0") == "1":
+        def _camera_health_loop():
+            import json
+            import urllib.request
+            port = os.environ.get("MECANUM_CAMERA_HUB_PORT", "8090")
+            warned = False
+            while not camera_health_stop.is_set():
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/state", timeout=1.0) as resp:
+                        state = json.loads(resp.read().decode("utf-8", "replace"))
+                    fresh = state.get("upstream_connected") and (state.get("frame_age_s") or 999) < 2
+                    if fresh:
+                        warned = False
+                    elif not warned:
+                        print("[app.py] Camera hub chua co frame; waiting for portproxy/upstream (no app restart).", flush=True)
+                        warned = True
+                except Exception:
+                    pass
+                camera_health_stop.wait(5.0)
+        threading.Thread(target=_camera_health_loop, daemon=True, name="camera-health").start()
     rclpy.init(args=args)
     ros_node = DashboardRosNode()
     window = Dashboard(ros_node)
@@ -832,25 +1139,39 @@ def main(args=None):
     try:
         return_code = app.exec_()
     finally:
-        ros_node.send_command("both", "STOP")
-        time.sleep(0.15)
-        # QApplication.quit() from Ctrl+C does not reliably dispatch
-        # Dashboard.closeEvent. Reap every launch/process started by its UI,
-        # and stop the camera/fusion QThreads before Qt destroys them
-        # ("QThread: Destroyed while thread is still running" -> Aborted).
-        window.stop_background_threads()
-        window.stop_all_navigation()
-        if rclpy.ok():
-            rclpy.shutdown()
-        spin_thread.join(timeout=1.0)
-        ros_node.destroy_node()
-        if bringup is not None:
-            stop_process_group(bringup)
-            # ros2 launch can exit after reporting a stuck RViz while the Ogre
-            # process remains re-parented. Catch that final orphan explicitly.
-            cleanup_orphaned_project_rviz(workspace, force=True)
-        if rviz_temp_dir:
-            shutil.rmtree(rviz_temp_dir, ignore_errors=True)
+        # Mỗi bước bọc riêng: một bước lỗi/treo từng làm bỏ qua phần dừng launch ⇒ controller/EKF/AI chạy mồ côi
+        # sau Ctrl+C (2026-11-18). Launch Nav2/SLAM của dashboard và các nhóm con của app dừng TRƯỚC phần dọn Qt/ROS.
+        def _safe(step, *a):
+            try:
+                step(*a)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[app.py] Dọn dẹp: {getattr(step, '__name__', step)} lỗi: {exc}", file=sys.stderr, flush=True)
+
+    if "camera_health_stop" in locals():
+        camera_health_stop.set()
+    _safe(ros_node.send_command, "both", "STOP")
+    time.sleep(0.15)
+    # QApplication.quit() from Ctrl+C does not reliably dispatch
+    # Dashboard.closeEvent. Reap every launch/process started by its UI,
+    # and stop the camera/fusion QThreads before Qt destroys them
+    # ("QThread: Destroyed while thread is still running" -> Aborted).
+    _safe(window.stop_all_navigation)
+    for proc in (camera_3d_proc, ai_proc, ai_voice_proc):
+        if proc is not None:
+            _safe(stop_process_group, proc)
+    if bringup is not None:
+        _safe(stop_process_group, bringup)
+        # ros2 launch can exit after reporting a stuck RViz while the Ogre
+        # process remains re-parented. Catch that final orphan explicitly.
+        _safe(lambda: cleanup_orphaned_project_rviz(workspace, force=True))
+    _safe(process_groups.stop_registered)       # mọi nhóm còn lại (launch do dashboard mở)
+    _safe(window.stop_background_threads)
+    if rclpy.ok():
+        _safe(rclpy.shutdown)
+    spin_thread.join(timeout=1.0)
+    _safe(ros_node.destroy_node)
+    if rviz_temp_dir:
+        shutil.rmtree(rviz_temp_dir, ignore_errors=True)
     return return_code
 
 

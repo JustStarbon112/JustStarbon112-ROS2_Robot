@@ -34,8 +34,76 @@ Visualization Manager:
         Durability Policy: Transient Local
         History Policy: Keep Last
         Depth: 1
-    # The live LiDAR scan is intentionally NOT rendered in the 3D window: it is
-    # heavy, and the 2D mapping window already draws it over the SLAM map.
+    # Phản chiếu cửa sổ 2D (SLAM / AMCL + Nav2) trong không gian 3D: nền map trơn, costmap texture, ô cục bộ —
+    # cùng node costmap_visualizer với RViz 2D (ADR-026); chỉ có dữ liệu khi RViz chạy llvmpipe (chế độ mesh).
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Map (nền trơn)
+      Enabled: true
+      Value: true
+      Namespaces:
+        map: true
+      Topic:
+        Value: /map/visual_mesh
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Global costmap (lưới, đúng màu khi nhìn nghiêng)
+      Enabled: true
+      Value: true
+      Namespaces:
+        global_costmap: true
+      Topic:
+        Value: /global_costmap/visual_mesh_3d
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Local costmap (vật cản mới)
+      Enabled: true
+      Value: true
+      Namespaces:
+        local_window: true
+        local_costmap: true
+      Topic:
+        Value: /local_costmap/visual_mesh
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/LaserScan
+      Name: LiDAR scan
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /scan/visual
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Style: Points
+      Size: 0.012
+      Size Units: Meters
+      Color Transformer: Intensity
+      Use rainbow: true
+      Autocompute Intensity Bounds: true
+      Alpha: 1
+      Decay Time: 0
+    # ADR-029: vật cản chỉ camera 3D thấy (OctoMap chiếu 2D) — màu hổ phách trên bản đồ 2D.
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Vật cản 3D (camera)
+      Enabled: true
+      Value: true
+      Namespaces:
+        obstacles_3d: true
+      Topic:
+        Value: /map_3d/visual_mesh
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
     - Class: rviz_default_plugins/RobotModel
       Name: Robot 3D realtime
       Enabled: true
@@ -55,6 +123,36 @@ Visualization Manager:
       Enabled: false
       Value: false
       Frame Timeout: 5
+      # ADR-022: camera_optical_frame (X phải/Y xuống/Z trước, chuẩn ảnh) bị ẩn — trùng gốc với
+      # camera_link nên trông như trục camera sai hướng; camera_link = trục thân robot.
+      Frames:
+        All Enabled: false
+        map:
+          Value: true
+        odom:
+          Value: true
+        base_footprint:
+          Value: true
+        base_link:
+          Value: true
+        chassis_link:
+          Value: true
+        laser:
+          Value: true
+        imu_link:
+          Value: true
+        camera_link:
+          Value: true
+        front_left_wheel_link:
+          Value: true
+        front_right_wheel_link:
+          Value: true
+        rear_left_wheel_link:
+          Value: true
+        rear_right_wheel_link:
+          Value: true
+        camera_optical_frame:
+          Value: false
       # Whether the TF tree is shown at all is the operator's choice.  The
       # marker scale only lengthens the axes - the shaft diameter stays the
       # same, so a long axis does not become a fat one.
@@ -63,8 +161,8 @@ Visualization Manager:
       Show Arrows: false
       Show Names: false
     - Class: rviz_default_plugins/Odometry
-      Name: Hardware Odometry
-      Enabled: false
+      Name: Odometry (/odom)
+      Enabled: true
       Value: true
       Topic:
         Value: /odom
@@ -95,11 +193,139 @@ Visualization Manager:
       Alpha: 0.9
       Line Width: 0.02
       Buffer Length: 4000
+    # Nav2 / AMCL giống cửa sổ 2D.
+    - Class: nav2_rviz_plugins/ParticleCloud
+      Name: AMCL particles
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /particle_cloud
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Shape: Arrow (Flat)
+      Color: 0; 170; 255
+      Alpha: 0.4
+    - Class: rviz_default_plugins/Path
+      Name: Global plan (/plan, z-lifted visual)
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /plan_visual
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Line Style: Lines
+      Line Width: 0.055
+      Color: 0; 220; 80
+      Alpha: 1
+    - Class: rviz_default_plugins/Path
+      Name: Local plan (MPPI /transformed_global_plan, z-lifted visual)
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /transformed_global_plan_visual
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Line Style: Lines
+      Line Width: 0.045
+      Color: 255; 170; 0
+      Alpha: 0.95
+    - Class: rviz_default_plugins/MarkerArray
+      Name: MPPI trajectories (/trajectories)
+      Enabled: false
+      Value: false
+      Namespaces:
+        Candidate Trajectories: false
+        Optimal Trajectory: true
+      Topic:
+        Value: /trajectories
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/Polygon
+      Name: Local footprint
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /local_costmap/published_footprint
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Color: 255; 255; 0
+      Alpha: 0.7
+    # ADR-017: đám mây 3D camera+LiDAR (chỉ có khi MECANUM_CAMERA_3D=1).
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Camera 3D points
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /camera/points_3d
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Style: Points
+      Size (Pixels): 3
+      Color Transformer: AxisColor
+      Axis: Z
+      Decay Time: 0
+      Alpha: 1
+    # Khối voxel OctoMap (chỉ khi SLAM + MECANUM_CAMERA_3D=1): không gian 3D tích luỹ từ camera + LiDAR.
+    - Class: rviz_default_plugins/PointCloud2
+      Name: OctoMap voxels 3D
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /octomap_point_cloud_centers
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Style: Boxes
+      Size (m): 0.05
+      Color Transformer: AxisColor
+      Axis: Z
+      Decay Time: 0
+      Alpha: 0.85
+    # ADR-027: vật nhận diện (YOLO11n + điểm 3D) — chỉ khi MECANUM_PERCEPTION=1.
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Vật thể nhận diện (YOLO)
+      Enabled: true
+      Value: true
+      Namespaces:
+        scene_box: true
+        scene_label: true
+      Topic:
+        Value: /scene/markers
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+    # Vật cản 3D chiếu 2D từ OctoMap (khi SLAM + camera 3D) — tắt mặc định.
+    - Class: rviz_default_plugins/Map
+      Name: 3D obstacles (OctoMap projection)
+      Enabled: false
+      Value: false
+      Topic:
+        Value: /map_3d_obstacles
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Color Scheme: costmap
+      Alpha: 0.6
   Enabled: true
   Global Options:
     Background Color: 24; 28; 33
-    # Keep the world map fixed; the robot moves through map->odom->base TF.
-    Fixed Frame: map
+    # odom luôn có (EKF); map chỉ có khi SLAM/AMCL chạy (lỗi RobotModel 2026-11-15).
+    Fixed Frame: odom
     # llvmpipe software rendering under WSLg: 10 FPS keeps the 3D view light
     # enough to run for hours without starving the dashboard/ROS (see the
     # mapping config). Raise on native GPU if a smoother orbit is wanted.
@@ -111,13 +337,23 @@ Visualization Manager:
     - Class: rviz_default_plugins/Select
     - Class: rviz_default_plugins/FocusCamera
     - Class: rviz_default_plugins/Measure
+    # Đặt pose/goal ngay trong cửa sổ 3D như cửa sổ 2D.
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+    # ADR-031: KHÔNG dùng /goal_pose — bt_navigator Humble tự nghe /goal_pose VÀ dashboard cũng gửi goal ⇒ 2 goal/lần bấm.
+    # Topic riêng ⇒ chỉ dashboard (ros_bridge) gửi goal: một chủ, có nhãn, route_status đồng bộ.
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /robot/rviz_goal_pose
+    - Class: nav2_rviz_plugins/GoalTool
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
       Name: Robot 3D
-      Target Frame: map
+      Target Frame: odom
       Distance: 3.00
-      Pitch: 0.62
+      Pitch: 0.78
       Yaw: 0.78
       Focal Point:
         X: 0

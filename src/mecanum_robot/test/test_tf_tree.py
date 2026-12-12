@@ -8,14 +8,19 @@ tree is deliberately small - exactly ONE frame per component:
 * ``*_wheel_zero_link`` - one frame per mecanum corner, on the tyre contact
   patch, 0 deg axis along the rolling direction.
 
-The tier-2 devices (four ultrasonic stations, USB camera) have no frames of
-their own any more: they only added unnamed axes in the middle of the robot.
+* ``camera_link`` (+ ``camera_optical_frame``) - the USB camera, frame on the
+  optical centre, black body like the C1M1 (ADR-019, measured pose ADR-018).
+
+The ultrasonic stations have no frames of their own: they only added unnamed
+axes in the middle of the robot.
 The frames that used to sit in the middle of a component (the rotating wheel
 link and the lidar housing link) were removed as well.
 """
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import math
 
 import pytest
 
@@ -37,7 +42,6 @@ def _links_and_joints():
 def test_tier2_sensor_frames_are_gone():
     _root, links, _joints = _links_and_joints()
     for removed in (
-        "camera_link",
         "ultrasonic_front",
         "ultrasonic_left",
         "ultrasonic_right",
@@ -46,24 +50,35 @@ def test_tier2_sensor_frames_are_gone():
         assert removed not in links
 
 
-def test_camera_frames_only_exist_when_camera_tf_is_enabled():
-    xacro = pytest.importorskip("xacro")
-    urdf = xacro.process_file(
-        XACRO_PATH,
-        mappings={
-            "camera_tf": "true",
-            "camera_xyz": "0.1 0.0 0.2",
-            "camera_rpy": "0.0 0.0 0.0",
-        },
-    ).toxml()
-    root = ET.fromstring(urdf)
-    links = {link.get("name") for link in root.findall("link")}
-    joints = {joint.get("name"): joint for joint in root.findall("joint")}
-    assert {"camera_link", "camera_optical_frame"} <= links
-    assert joints["camera_joint"].find("parent").get("link") == "base_link"
+def test_camera_frames_exist_by_default_with_measured_pose():
+    """ADR-019: camera_link is a default component frame, black like the C1M1."""
+    root, links, joints = _links_and_joints()
+    assert {"camera_link", "camera_optical_frame"} <= set(links)
+    joint = joints["camera_joint"]
+    assert joint.find("parent").get("link") == "base_link"
+    xyz = [float(v) for v in joint.find("origin").get("xyz").split()]
+    rpy = [float(v) for v in joint.find("origin").get("rpy").split()]
+    assert xyz == pytest.approx([0.1766, 0.0, 0.140])     # ADR-018 measured
+    assert rpy == pytest.approx([0.0, 0.0, 0.0])          # ADR-022: camera_link = trục thân robot
     assert joints["camera_optical_joint"].find("parent").get("link") == "camera_link"
     optical_rpy = [float(v) for v in joints["camera_optical_joint"].find("origin").get("rpy").split()]
-    assert optical_rpy == pytest.approx([-1.57079632679, 0.0, -1.57079632679])
+    # ADR-022: yaw hiệu chuẩn (ADR-014, 0.14415) nằm trong optical joint: (−π/2, 0, yaw − π/2)
+    assert optical_rpy == pytest.approx([-1.57079632679, 0.0, 0.14415 - 1.57079632679])
+    materials = {m.get("name") for m in root.findall("link[@name='camera_link']/visual/material")}
+    assert materials == {"lidar_dark"}
+    mesh = root.find("link[@name='camera_link']/visual/geometry/mesh").get("filename")
+    assert mesh.endswith("camera_cad.stl")
+    assert (PACKAGE_DIR / "meshes" / "camera_cad.stl").is_file()
+
+
+def test_camera_pose_override_and_opt_out():
+    xacro = pytest.importorskip("xacro")
+    urdf = xacro.process_file(XACRO_PATH, mappings={"camera_xyz": "0.1 0.0 0.2",
+                                                    "camera_rpy": "0.0 0.0 0.0"}).toxml()
+    joint = ET.fromstring(urdf).find("joint[@name='camera_joint']")
+    assert [float(v) for v in joint.find("origin").get("xyz").split()] == pytest.approx([0.1, 0.0, 0.2])
+    off = ET.fromstring(xacro.process_file(XACRO_PATH, mappings={"camera_tf": "false"}).toxml())
+    assert off.find("link[@name='camera_link']") is None
 
 
 def test_one_frame_per_component():
@@ -78,6 +93,8 @@ def test_one_frame_per_component():
         "chassis_link",
         "laser",
         "imu_link",
+        "camera_link",
+        "camera_optical_frame",
     }
     for wheel in WHEELS:
         expected.add(f"{wheel}_wheel_link")
@@ -119,10 +136,103 @@ def test_component_frames_sit_on_the_bottom_of_their_component():
     # MPU6050 board: 4 mm thick, resting on the tier-3 plate at 138 mm.
     imu_xyz = [float(v) for v in joints["imu_joint"].find("origin").get("xyz").split()]
     assert imu_xyz == pytest.approx([0.0, 0.0, 0.138])
-    # C1M1: the laser frame is the SCAN ORIGIN, i.e. the glass window on the
-    # top face of the housing (42.5 mm tall, centred at 158.75 mm).
+    # C1M1: the laser frame is the SCAN ORIGIN = middle of the scan window,
+    # measured 250 mm above the floor (base_link + 65 mm); lid at 260 mm (ADR-018).
     laser_xyz = [float(v) for v in joints["laser_joint"].find("origin").get("xyz").split()]
-    assert laser_xyz[2] == pytest.approx(0.1800506)
-    # The housing mesh is drawn 21.2 mm below that frame, around the axle.
+    assert laser_xyz[2] == pytest.approx(0.185)  # ADR-018: measured scan plane
+    # 42.5 mm CAD housing centred 10 mm − 21.25 mm below the frame (lid 10 mm above it).
     housing = root.find("link[@name='laser']/visual/origin")
-    assert float(housing.get("xyz").split()[2]) == pytest.approx(-0.0212)
+    assert float(housing.get("xyz").split()[2]) == pytest.approx(-0.01125)
+
+
+def test_default_camera_extrinsic_matches_measured_height_offset():
+    """ADR-018: ống kính thấp hơn mặt quét LiDAR 45 mm (đo từ sàn 205 / 250 mm)."""
+    from pathlib import Path
+
+    import yaml
+
+    from mecanum_robot.camera_lidar_autocal import DEFAULT_LASER_IN_BASE_XYZ
+    data = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "camera_lidar_extrinsics.yaml").read_text())
+    cam_z = data["camera_pose_base_link"]["xyz_m"][2]
+    assert DEFAULT_LASER_IN_BASE_XYZ[2] - cam_z == pytest.approx(0.045, abs=0.005)
+
+
+@pytest.mark.parametrize("launch_file", ["laptop.launch.py", "desktop.launch.py"])
+def test_launch_files_quote_camera_pose(launch_file):
+    """Regression (ADR-019): Command() shell-splits; pose values must be quoted."""
+    src = (PACKAGE_DIR / "launch" / launch_file).read_text()
+    assert "\" camera_xyz:='\", LaunchConfiguration(\"camera_xyz\"), \"'\"" in src
+    assert "\" camera_rpy:='\", LaunchConfiguration(\"camera_rpy\"), \"'\"" in src
+
+
+@pytest.mark.parametrize("xyz,rpy", [("", ""), ("0.1766 0 0.14", "0.0 -0.0 0.14415")])
+def test_quoted_command_builds_urdf_with_spaces_and_negative_zero(xyz, rpy):
+    launch = pytest.importorskip("launch")
+    from launch.substitutions import Command, LaunchConfiguration
+    pytest.importorskip("xacro")
+    import shutil
+    xacro_exe = shutil.which("xacro")
+    if xacro_exe is None:
+        pytest.skip("xacro executable not on PATH")
+    cmd = Command([
+        xacro_exe, " ", str(XACRO_PATH),
+        " camera_tf:=", LaunchConfiguration("camera_tf"),
+        " camera_xyz:='", LaunchConfiguration("camera_xyz"), "'",
+        " camera_rpy:='", LaunchConfiguration("camera_rpy"), "'",
+    ])
+    context = launch.LaunchContext()
+    context.launch_configurations.update({"camera_tf": "true", "camera_xyz": xyz, "camera_rpy": rpy})
+    root = ET.fromstring(cmd.perform(context))
+    origin = root.find("joint[@name='camera_joint']/origin")
+    assert [float(v) for v in origin.get("xyz").split()] == pytest.approx([0.1766, 0.0, 0.14], abs=1e-3)
+    assert [float(v) for v in origin.get("rpy").split()] == pytest.approx([0.0, 0.0, 0.0])   # ADR-022
+    optical = root.find("joint[@name='camera_optical_joint']/origin")
+    assert [float(v) for v in optical.get("rpy").split()] == pytest.approx(
+        [-math.pi / 2, 0.0, 0.14415 - math.pi / 2])
+
+
+def _origin_matrix(origin):
+    from mecanum_robot.camera_lidar_autocal import pose_matrix
+    xyz = [float(v) for v in origin.get("xyz", "0 0 0").split()]
+    rpy = [float(v) for v in origin.get("rpy", "0 0 0").split()]
+    return pose_matrix(xyz, rpy)
+
+
+@pytest.mark.parametrize("rpy", ["0 0 0.14415", "0.02 -0.03 0.14415", "0.0 -0.0 -0.2"])
+def test_camera_link_is_body_aligned_but_optical_pose_is_calibrated(rpy):
+    """ADR-022: camera_link không xoay; base_link→camera_optical_frame = pose hiệu chuẩn · R_opt (như trước)."""
+    import numpy as np
+    xacro = pytest.importorskip("xacro")
+    from mecanum_robot.camera_lidar_autocal import pose_matrix
+    root = ET.fromstring(xacro.process_file(XACRO_PATH, mappings={"camera_rpy": rpy}).toxml())
+    joints = {j.get("name"): j for j in root.findall("joint")}
+    link = _origin_matrix(joints["camera_joint"].find("origin"))
+    assert np.allclose(link[:3, :3], np.eye(3))
+    got = link @ _origin_matrix(joints["camera_optical_joint"].find("origin"))
+    calibrated = [float(v) for v in rpy.split()]
+    expected = pose_matrix([0.1766, 0.0, 0.140], calibrated) @ pose_matrix([0, 0, 0], [-math.pi / 2, 0.0, -math.pi / 2])
+    assert np.abs(got - expected).max() < 1e-8
+
+
+def test_camera_visual_sits_on_tier3_plate_without_moving_frame():
+    """Hình camera không bị tấm tầng 3 xuyên qua: đáy hình ≥ mặt trên tấm (CAD) và sát tấm (≤ 2 mm); trục giữ nguyên."""
+    import numpy as np
+    root, _links, joints = _links_and_joints()
+    origin = root.find("link[@name='camera_link']/visual/origin")
+    lift = float(origin.get("xyz").split()[2])
+    cam_z = float(joints["camera_joint"].find("origin").get("xyz").split()[2])
+    assert cam_z == pytest.approx(0.140)                     # trục vẫn ở tâm ống kính đo được
+
+    dt = np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+
+    def load(name):
+        raw = (PACKAGE_DIR / "meshes" / name).read_bytes()
+        return np.frombuffer(raw[84:], dtype=dt, count=int(np.frombuffer(raw[80:84], "<u4")[0]))
+
+    cam = load("camera_cad.stl")["v"].reshape(-1, 3) / 1000.0
+    body = load("complete_robot_rviz_body.stl")
+    cent = body["v"].mean(axis=1) / 1000.0
+    flat = (np.abs(body["n"][:, 2]) > 0.95) & (np.abs(cent[:, 1]) < 0.06) & (cent[:, 0] > 0.12) & (cent[:, 0] < 0.2)
+    plate_top = cent[flat & (cent[:, 2] > 0.12) & (cent[:, 2] < 0.15), 2].max()
+    bottom = cam_z + lift + cam[:, 2].min()
+    assert bottom >= plate_top and bottom - plate_top <= 0.002

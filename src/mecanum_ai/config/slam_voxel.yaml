@@ -1,0 +1,34 @@
+# ADR-079: gộp vật cản 3D camera+LiDAR vào bản đồ SLAM khi lưu.
+# Mặc định TẮT ở launch (slam_voxel:=false / MECANUM_SLAM_VOXEL=0).
+# File này chỉ được nạp khi node slam_voxel_fusion được launch.
+slam_voxel:
+  ros__parameters:
+    z_min_m: 0.08
+    z_max_m: 0.60
+    # ADR-080: voxel grid 3D (khớp z_voxels/z_resolution của VoxelLayer global).
+    z_resolution_m: 0.05
+    z_voxels: 12
+    origin_z_m: 0.0
+    lidar_z_m: 0.20
+    voxel_confirm_m: 0.8
+    publish_confirmed_cloud: true
+    cloud_max_range_m: 2.0
+    max_cloud_points: 2000
+    person_radius_m: 0.35
+    w_lidar: 0.9
+    w_depth: 0.7
+    clear: 0.35
+    confirm: 1.5
+    max_range_m: 4.0
+    wall_margin: 2
+    min_match: 0.6
+    decay: 0.0                 # tích luỹ trong phiên lập bản đồ, không tự mất như ADR-048
+    imu_weighting_enabled: true
+    imu_topic: /imu/data
+    odom_topic: /odom
+    max_imu_age_s: 0.20
+    gyro_full_confidence_rad_s: 0.15
+    gyro_zero_confidence_rad_s: 0.80
+    speed_full_confidence_mps: 0.10
+    speed_zero_confidence_mps: 0.35
+    min_camera_scale: 0.25

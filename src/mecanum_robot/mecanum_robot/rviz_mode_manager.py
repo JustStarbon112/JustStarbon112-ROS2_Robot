@@ -12,6 +12,75 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
+from .dds_health import sanitized_dds_env
+from .graphics import stable_graphics_env
+
+
+# On WSLg/Mesa llvmpipe the native RViz Map shader is unsupported and the
+# Navigation 2 panel is known to stall/segfault.  Keep exactly one costmap
+# renderer (the MarkerArray mesh produced by costmap_visualizer) and remove
+# duplicate Map/PointCloud layers that multiply scene-graph work.
+LLVMPIPE_DISABLED_TOPICS = {
+    "/global_costmap/costmap_visual",
+    "/local_costmap/costmap_visual",
+    "/global_costmap/visual_cloud",
+    "/local_costmap/visual_cloud",
+    "/map/visual_markers",
+    # Debug-only heavy layers on llvmpipe.
+    "/particle_cloud",
+    "/robot/odom_path",
+    "/robot/path",
+}
+MESH_TOPICS = {
+    "/map/visual_mesh",
+    "/global_costmap/visual_mesh",
+    "/local_costmap/visual_mesh",
+}
+# Layer-isolation profiles (A–F in SAS_STATIC_COSTMAP_RVIZ_FIX.md).  The
+# default `nav2` keeps the production view but hides dynamic/camera overlays
+# that can otherwise be mistaken for the static inflation bands.
+LAYER_PROFILE_ENV = "MECANUM_RVIZ_LAYER_PROFILE"
+LAYER_PROFILES = ("static", "global", "local", "lidar", "camera", "nav2", "combined")
+DYNAMIC_TOPICS = {
+    "/perception/new_obstacles_markers",
+    "/map_3d/visual_mesh",
+    "/scene/markers",
+}
+_PROFILE_ENABLED = {
+    "static": {"/map/visual_mesh", "/global_costmap/visual_mesh"},
+    "global": {"/map/visual_mesh", "/global_costmap/visual_mesh"},
+    "local": {"/map/visual_mesh", "/local_costmap/visual_mesh"},
+    "lidar": {"/map/visual_mesh", "/scan/visual"},
+    "camera": {"/map/visual_mesh", "/map_3d/visual_mesh"},
+    "nav2": {"/map/visual_mesh", "/global_costmap/visual_mesh",
+             "/local_costmap/visual_mesh", "/scan/visual"},
+    "combined": MESH_TOPICS | DYNAMIC_TOPICS | {"/scan/visual"},
+}
+
+
+def apply_layer_profile(visualization, profile=None):
+    """Enable exactly the topic group selected by ``MECANUM_RVIZ_LAYER_PROFILE``.
+
+    ``nav2`` is the safe default: static map + global/local costmaps + scan;
+    dynamic new-obstacle and camera/3D layers are opt-in.  This prevents a red
+    dynamic marker from being misread as static inflation while keeping every
+    valid layer available in the ``combined`` profile.
+    """
+    profile = (profile or os.environ.get(LAYER_PROFILE_ENV, "nav2")).strip().lower()
+    if profile not in LAYER_PROFILES:
+        profile = "nav2"
+    enabled = _PROFILE_ENABLED[profile]
+    for display in visualization.get("Displays", []):
+        topic = (display.get("Topic") or {}).get("Value")
+        if topic not in _PROFILE_ENABLED["combined"]:
+            continue
+        # Do not resurrect a plugin that _sanitize_displays disabled for
+        # llvmpipe (native Map/cloud layers are not in the profile set).
+        value = topic in enabled
+        display["Enabled"] = value
+        display["Value"] = value
+    return profile
+
 
 class RvizModeManager(Node):
     def __init__(self):
@@ -54,7 +123,16 @@ class RvizModeManager(Node):
             self.get_logger().error("Thiếu cấu hình RViz mapping")
             return
         active_config = self.make_display_config(config, mode)
-        self.process = subprocess.Popen(["rviz2", "-d", active_config], start_new_session=True)
+        # RViz là tiến trình C++: nếu kế thừa FASTRTPS_DEFAULT_PROFILES_FILE trỏ
+        # file đã mất, eProsima in `[XMLPARSER Error] realpath failed ...`.
+        # Truyền env đã kiểm tra để lỗi đó không tái diễn trên WSLg.
+        rviz_env = sanitized_dds_env(
+            os.environ.get("ROS_DISCOVERY_SERVER", "10.200.0.1:11812"),
+            os.environ,
+        )
+        self.process = subprocess.Popen(
+            ["rviz2", "-d", active_config], env=rviz_env, start_new_session=True
+        )
         fixed_frame = "odom" if mode == "odom" else "map"
         self.get_logger().info(
             f"RViz mapping dùng một cửa sổ, Fixed Frame '{fixed_frame}', "
@@ -80,10 +158,20 @@ class RvizModeManager(Node):
         visualization = config.setdefault("Visualization Manager", {})
         global_options = visualization.setdefault("Global Options", {})
         global_options["Fixed Frame"] = fixed_frame
+        RvizModeManager._sanitize_displays(config, visualization, global_options)
         # The native OccupancyGrid Map display has caused RViz render/global
         # status errors on this WSLg/Mesa setup. The marker snapshot is already
         # retained transient-local by the laptop controller, so use the same
         # renderer for SLAM and AMCL and avoid enabling the incompatible plugin.
+        profile = os.environ.get(LAYER_PROFILE_ENV, "nav2").strip().lower()
+        show_3d = profile in ("combined", "camera")
+        if (mode == "map" or os.environ.get("MECANUM_NAV_MAP_3D", "0") != "1") and not show_3d:
+            # Khi SLAM chỉ hiện map xám + tia quét đỏ (người dùng 2026-11-20); ADR-048: lớp 3D đã lưu (màu cam) mặc định tắt cả AMCL/Nav2.
+            # Profile camera/combined is an explicit opt-in for layer audits.
+            for display in visualization.get("Displays", []):
+                if (display.get("Topic") or {}).get("Value") == "/map_3d/visual_mesh":
+                    display["Enabled"] = False
+                    display["Value"] = False
         if mode == "map_static":
             for display in visualization.get("Displays", []):
                 if display.get("Class") == "rviz_default_plugins/Map":
@@ -102,6 +190,55 @@ class RvizModeManager(Node):
             yaml.safe_dump(config, handle, sort_keys=False, allow_unicode=True)
         self.temp_config_path = handle.name
         return handle.name
+
+    @staticmethod
+    def _sanitize_displays(config, visualization, global_options):
+        """Remove WSLg-unsafe panels and duplicate costmap renderers.
+
+        This also protects against an old per-run RViz config or a user-edited
+        config that still enables the native Map/PointCloud layers.  The
+        dashboard's costmap show/hide button continues to control the single
+        MarkerArray mesh layer.
+        """
+        panels = config.get("Panels")
+        if isinstance(panels, list) and os.environ.get("MECANUM_RVIZ_NO_NAV2_PANEL", "0") == "1":
+            config["Panels"] = [
+                panel for panel in panels
+                if (panel or {}).get("Class") != "nav2_rviz_plugins/Navigation 2"
+            ]
+        software = bool(stable_graphics_env())
+        for display in visualization.get("Displays", []):
+            topic = (display.get("Topic") or {}).get("Value")
+            # The long green global-plan line is intentionally opt-in now.
+            # ADR-146: raw /odom arrow (frame odom) drifts ahead of the robot
+            # after AMCL corrects map->odom and was mistaken for a path.
+            if display.get("Class") == "rviz_default_plugins/Odometry" and topic == "/odom":
+                display["Enabled"] = False
+                display["Value"] = False
+                continue
+            if topic == "/plan_visual":
+                display["Enabled"] = False
+                display["Value"] = False
+                continue
+            if not software:
+                continue
+            if topic in LLVMPIPE_DISABLED_TOPICS:
+                display["Enabled"] = False
+                display["Value"] = False
+            elif topic in MESH_TOPICS:
+                display["Enabled"] = True
+                display["Value"] = True
+        if software:
+            try:
+                current = int(global_options.get("Frame Rate", 10))
+            except (TypeError, ValueError):
+                current = 10
+            global_options["Frame Rate"] = min(current, 5)
+        RvizModeManager._apply_layer_profile(visualization)
+
+    @staticmethod
+    def _apply_layer_profile(visualization):
+        apply_layer_profile(visualization)
 
     def on_costmap_visibility(self, message):
         visible = message.data.strip().lower() == "show"

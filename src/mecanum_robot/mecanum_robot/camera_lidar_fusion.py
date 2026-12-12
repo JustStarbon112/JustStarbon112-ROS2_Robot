@@ -135,6 +135,23 @@ def project_laser_points(points_laser: np.ndarray, T_camera_optical_laser: np.nd
             for (u, v), p in zip(pixels[inside], original[inside])]
 
 
+def overlay_dots(points: Sequence[FusionPoint], distance_min: float = 0.2,
+                 distance_max: float = 4.0) -> list[tuple[float, float, tuple[int, int, int]]]:
+    """Chấm (x, y, màu RGB) theo khoảng cách — cùng thang màu với ``make_overlay``.
+
+    Dashboard vẽ các chấm này lên MỖI khung camera mới (QPainter) thay vì hiển thị ảnh overlay 5 Hz đã cũ
+    ⇒ video không giật/nhấp nháy khi bật điểm LiDAR.
+    """
+    lo, hi = float(distance_min), float(distance_max)
+    if not (math.isfinite(lo) and math.isfinite(hi) and hi > lo):
+        raise ValueError("Invalid distance color range")
+    dots = []
+    for point in points:
+        t = min(1.0, max(0.0, (point.distance - lo) / (hi - lo)))
+        dots.append((float(point.x), float(point.y), (int(255 * (1.0 - t)), int(255 * t), 32)))
+    return dots
+
+
 def make_overlay(rgb_image: np.ndarray, points: Sequence[FusionPoint],
                  distance_min: float = 0.2, distance_max: float = 4.0) -> np.ndarray:
     """Return a fresh RGB overlay; input frame is never modified."""

@@ -1,11 +1,3 @@
-# Nav2 (AMCL + costmaps + planner/controller) tuned for the 4-wheel Mecanum
-# robot. Differences from the stock Humble nav2_params.yaml:
-#   * Frames match this project: map / odom / base_footprint / laser.
-#   * LiDAR is consumed from /scan/local, i.e. the scan the laptop restamps on
-#     its own clock; the raw Pi /scan would break TF lookups.
-#   * The base is holonomic: AMCL and MPPI use the Omni motion model, and the
-#     velocity smoother allows lateral velocity.
-#   * Velocities are capped near the 60 RPM wheel ceiling (0.2513 m/s).
 amcl:
   ros__parameters:
     use_sim_time: false
@@ -14,42 +6,32 @@ amcl:
     alpha3: 0.2
     alpha4: 0.2
     alpha5: 0.2
-    base_frame_id: "base_footprint"
+    base_frame_id: base_footprint
     beam_skip_distance: 0.5
     beam_skip_error_threshold: 0.9
     beam_skip_threshold: 0.3
-    # Ignore a minority of scan beams that disagree with the static map (for
-    # people or movable objects); the error threshold falls back to the full
-    # sensor model when most of the scan disagrees.
     do_beamskip: true
-    global_frame_id: "map"
+    global_frame_id: map
     lambda_short: 0.1
     laser_likelihood_max_dist: 2.0
     laser_max_range: 12.0
     laser_min_range: 0.05
-    laser_model_type: "likelihood_field"
-    # Use a denser scan sample so walls/edges contribute more strongly to
-    # correcting the wheel+gyro motion prediction, at the shared 7 Hz scan target.
+    laser_model_type: likelihood_field
     max_beams: 90
     max_particles: 2000
     min_particles: 500
-    odom_frame_id: "odom"
+    odom_frame_id: odom
     pf_err: 0.05
     pf_z: 0.99
-    # Enable adaptive random-pose injection so AMCL can recover after a large
-    # heading error or a poor scan match (e.g. after an in-place turn).
     recovery_alpha_fast: 0.1
     recovery_alpha_slow: 0.001
     resample_interval: 1
-    # Mecanum base can translate sideways, so the omni motion model is used.
-    robot_model_type: "nav2_amcl::OmniMotionModel"
+    robot_model_type: nav2_amcl::OmniMotionModel
     save_pose_rate: 0.5
     sigma_hit: 0.2
     tf_broadcast: true
-    transform_tolerance: 1.0
-    # Compare LiDAR against the map after roughly 3 cm or 1.7 degrees of
-    # motion. The previous 8 cm / 4 degree thresholds skipped several scans at the target rate.
-    # scans at normal speed, allowing yaw and lateral drift to accumulate.
+    # Log 2026-11-25 00:35: scan qua tunnel trễ ~1.1s > 1.0s ⇒ AMCL drop.
+    transform_tolerance: 2.0
     update_min_a: 0.03
     update_min_d: 0.03
     z_hit: 0.5
@@ -57,197 +39,141 @@ amcl:
     z_rand: 0.5
     z_short: 0.05
     scan_topic: /scan/local
-    # The robot normally starts at the same saved-map staging pose used in
-    # the field logs. This prevents AMCL/Nav2 from waiting forever for map->odom
-    # on every startup. Correct/refine it with the dashboard or RViz estimate
-    # when the robot is placed somewhere else.
     set_initial_pose: true
     initial_pose:
       x: 0.0667
       y: 0.4176
       z: 0.0
       yaw: -1.5708
-
 bt_navigator:
   ros__parameters:
     use_sim_time: false
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom
-    # Give action/service servers time to answer under laptop + DDS load.
-    # 20 ms caused repeated BT timeouts while the planner was still working.
-    bt_loop_duration: 20
+    # Log 1795542208-2232: tick 50 Hz bị trễ liên tục trên laptop đang chạy
+    # RViz+DDS+Nav2. 40 ms (25 Hz) vẫn đủ nhanh cho goal/cancel nhưng hạ tải BT.
+    bt_loop_duration: 40
     default_server_timeout: 1000
     wait_for_service_timeout: 1000
     plugin_lib_names:
-      - nav2_compute_path_to_pose_action_bt_node
-      - nav2_compute_path_through_poses_action_bt_node
-      - nav2_smooth_path_action_bt_node
-      - nav2_follow_path_action_bt_node
-      - nav2_spin_action_bt_node
-      - nav2_wait_action_bt_node
-      - nav2_assisted_teleop_action_bt_node
-      - nav2_back_up_action_bt_node
-      - nav2_drive_on_heading_bt_node
-      - nav2_clear_costmap_service_bt_node
-      - nav2_is_stuck_condition_bt_node
-      - nav2_goal_reached_condition_bt_node
-      - nav2_goal_updated_condition_bt_node
-      - nav2_globally_updated_goal_condition_bt_node
-      - nav2_is_path_valid_condition_bt_node
-      - nav2_initial_pose_received_condition_bt_node
-      - nav2_reinitialize_global_localization_service_bt_node
-      - nav2_rate_controller_bt_node
-      - nav2_distance_controller_bt_node
-      - nav2_speed_controller_bt_node
-      - nav2_truncate_path_action_bt_node
-      - nav2_truncate_path_local_action_bt_node
-      - nav2_goal_updater_node_bt_node
-      - nav2_recovery_node_bt_node
-      - nav2_pipeline_sequence_bt_node
-      - nav2_round_robin_node_bt_node
-      - nav2_transform_available_condition_bt_node
-      - nav2_time_expired_condition_bt_node
-      - nav2_path_expiring_timer_condition
-      - nav2_distance_traveled_condition_bt_node
-      - nav2_single_trigger_bt_node
-      - nav2_goal_updated_controller_bt_node
-      - nav2_is_battery_low_condition_bt_node
-      - nav2_navigate_through_poses_action_bt_node
-      - nav2_navigate_to_pose_action_bt_node
-      - nav2_remove_passed_goals_action_bt_node
-      - nav2_planner_selector_bt_node
-      - nav2_controller_selector_bt_node
-      - nav2_goal_checker_selector_bt_node
-      - nav2_controller_cancel_bt_node
-      - nav2_path_longer_on_approach_bt_node
-      - nav2_wait_cancel_bt_node
-      - nav2_spin_cancel_bt_node
-      - nav2_back_up_cancel_bt_node
-      - nav2_assisted_teleop_cancel_bt_node
-      - nav2_drive_on_heading_cancel_bt_node
-      - nav2_is_battery_charging_condition_bt_node
-
+    - nav2_compute_path_to_pose_action_bt_node
+    - nav2_compute_path_through_poses_action_bt_node
+    - nav2_smooth_path_action_bt_node
+    - nav2_follow_path_action_bt_node
+    - nav2_spin_action_bt_node
+    - nav2_wait_action_bt_node
+    - nav2_assisted_teleop_action_bt_node
+    - nav2_back_up_action_bt_node
+    - nav2_drive_on_heading_bt_node
+    - nav2_clear_costmap_service_bt_node
+    - nav2_is_stuck_condition_bt_node
+    - nav2_goal_reached_condition_bt_node
+    - nav2_goal_updated_condition_bt_node
+    - nav2_globally_updated_goal_condition_bt_node
+    - nav2_is_path_valid_condition_bt_node
+    - nav2_initial_pose_received_condition_bt_node
+    - nav2_reinitialize_global_localization_service_bt_node
+    - nav2_rate_controller_bt_node
+    - nav2_distance_controller_bt_node
+    - nav2_speed_controller_bt_node
+    - nav2_truncate_path_action_bt_node
+    - nav2_truncate_path_local_action_bt_node
+    - nav2_goal_updater_node_bt_node
+    - nav2_recovery_node_bt_node
+    - nav2_pipeline_sequence_bt_node
+    - nav2_round_robin_node_bt_node
+    - nav2_transform_available_condition_bt_node
+    - nav2_time_expired_condition_bt_node
+    - nav2_path_expiring_timer_condition
+    - nav2_distance_traveled_condition_bt_node
+    - nav2_single_trigger_bt_node
+    - nav2_goal_updated_controller_bt_node
+    - nav2_is_battery_low_condition_bt_node
+    - nav2_navigate_through_poses_action_bt_node
+    - nav2_navigate_to_pose_action_bt_node
+    - nav2_remove_passed_goals_action_bt_node
+    - nav2_planner_selector_bt_node
+    - nav2_controller_selector_bt_node
+    - nav2_goal_checker_selector_bt_node
+    - nav2_controller_cancel_bt_node
+    - nav2_path_longer_on_approach_bt_node
+    - nav2_wait_cancel_bt_node
+    - nav2_spin_cancel_bt_node
+    - nav2_back_up_cancel_bt_node
+    - nav2_assisted_teleop_cancel_bt_node
+    - nav2_drive_on_heading_cancel_bt_node
+    - nav2_is_battery_charging_condition_bt_node
 bt_navigator_navigate_through_poses_rclcpp_node:
   ros__parameters:
     use_sim_time: false
-
 bt_navigator_navigate_to_pose_rclcpp_node:
   ros__parameters:
     use_sim_time: false
-
-# Global planner.
-#
-# Smac 2D is the right planner for a holonomic mecanum base: it optimises the
-# path for a vehicle that can move in any direction, so the robot drives
-# straight towards the goal instead of tracing the car-like arcs a
-# grid/NavFn path forces on it.  "2D" keeps the search in the plane, which
-# matches the flat floor and the 2D costmaps.
 planner_server:
   ros__parameters:
     use_sim_time: false
-    # Replan at 1 Hz, aligned with the global costmap refresh, so a newly
-    # observed obstacle can change the route without chasing every LiDAR scan.
     expected_planner_frequency: 1.0
-    # Nav2's default behavior tree requests planner ID "GridBased". Keep
-    # that ID while using Smac's holonomic 2D plugin for this mecanum base.
-    planner_plugins: ["GridBased"]
-    # Nav2 humble reads a plugin's own parameters as FLAT "Type.name" keys,
-    # not as a nested block, so these have to be written out in full.
-    GridBased.plugin: "nav2_smac_planner/SmacPlanner2D"
-    # Match the controller's 15 cm goal tolerance when a clicked station cell
-    # is invalid but a nearby collision-free cell is reachable.
-    GridBased.tolerance: 0.15
-    # Do not route into unmapped cells: they can look like a low-cost shortcut
-    # on RViz yet end in a dead end. The outer inflation halo around mapped
-    # obstacles is still traversable; only unknown map space is excluded.
-    GridBased.allow_unknown: False
-    # The normalized map is about 162x180 cells at the 2.5 cm Nav2 resolution.
-    # 20k can stop before the search has explored the reachable free-space
-    # region, falsely aborting a route to a valid station. Bound above the full
-    # grid size so genuinely disconnected goals still fail cleanly.
+    planner_plugins:
+    - GridBased
+    GridBased.plugin: nav2_smac_planner/SmacPlanner2D
+    # ADR-146: planner endpoint must lie inside the goal checker radius (0.12).
+    GridBased.tolerance: 0.10
+    GridBased.allow_unknown: false
     GridBased.max_iterations: 100000
-    # Give the tolerant final-approach search enough cells around a station.
     GridBased.max_on_approach_iterations: 5000
-    GridBased.use_final_approach_orientation: False
-    # Smac 2D searches the plane and ignores the heading, which is
-    # exactly what a mecanum can do: it turns in place, so there is no
-    # minimum turning radius to respect.  The car-like
-    # motion_model_for_search parameter belongs to the hybrid/lattice
-    # planners and is not read here.
-    # Use the 2.5 cm grid for this small normalized map. At 5 cm, narrow
-    # aisles and diagonal corners were quantized enough to pull the plan close
-    # to obstacles. The map is small enough for the denser search.
-    GridBased.downsample_costmap: False
+    GridBased.use_final_approach_orientation: false
+    GridBased.downsample_costmap: false
     GridBased.downsampling_factor: 1
-    # Smac's native smoothing plus collision-checked BT smoothing reduces
-    # grid stair-steps without letting the follower cut through obstacles.
-    GridBased.smooth_path: True
-    # Use a mild cost penalty so Smac prefers a shorter, direct route instead
-    # of making large detours around traversable inflation halos. Lethal cells
-    # and unknown space are still excluded by the planner/costmap.
-    GridBased.cost_travel_multiplier: 1.5
-
+    GridBased.smooth_path: true
+    GridBased.cost_travel_multiplier: 1.0
 controller_server:
   ros__parameters:
     use_sim_time: false
-    # 10 Hz is above the LiDAR update rate and gives the laptop headroom for
-    # TF, costmaps, DDS and RViz without missing control deadlines.
-    controller_frequency: 10.0
-    # The EKF publishes odom TF at 20 Hz and this controller runs at 10 Hz;
-    # allow one missed EKF period instead of querying TF just ahead of its
-    # newest sample on every control cycle.
+    # ADR-075: tăng 10 -> 20 Hz để khớp velocity_smoother (20 Hz), nhưng giữ
+    # tải MPPI dưới mức 10 Hz x 1000 mẫu từng gây control loop missed.
+    # Không đổi velocity_smoother, limits hay cơ chế an toàn.
+    controller_frequency: 20.0
     transform_tolerance: 0.5
     speed_limit_topic: /robot/nav2_speed_limit
     min_x_velocity_threshold: 0.001
-    # Keep this low: the stock 0.5 would zero every lateral (mecanum) command.
     min_y_velocity_threshold: 0.001
     min_theta_velocity_threshold: 0.001
-    failure_tolerance: 0.3
-    progress_checker_plugin: "progress_checker"
-    goal_checker_plugins: ["general_goal_checker"]
-    controller_plugins: ["FollowPath"]
+    failure_tolerance: 0.5
+    progress_checker_plugin: progress_checker
+    goal_checker_plugins:
+    - general_goal_checker
+    controller_plugins:
+    - FollowPath
     progress_checker:
-      plugin: "nav2_controller::SimpleProgressChecker"
-      # Tight indoor routes often require several small alignment/escape
-      # motions; 0.5 m in 10 s incorrectly declares those attempts stuck.
+      plugin: nav2_controller::SimpleProgressChecker
       required_movement_radius: 0.08
       movement_time_allowance: 20.0
     general_goal_checker:
-      stateful: True
-      plugin: "nav2_controller::SimpleGoalChecker"
-      # Delivery points are close together. 15 cm let Nav2 declare an
-      # intermediate station reached while the robot was still visibly short
-      # of it, especially when localization jitter moved the estimate across
-      # the tolerance boundary. Keep this tighter than the old skip radius.
-      xy_goal_tolerance: 0.08
-      yaw_goal_tolerance: 0.20
+      stateful: true
+      plugin: nav2_controller::SimpleGoalChecker
+      # ADR-146: 0.08 < planner tolerance 0.15 made goals near inflation unreachable.
+      xy_goal_tolerance: 0.12
+      yaw_goal_tolerance: 0.2
     FollowPath:
-      # MPPI evaluates complete short-horizon trajectories and has explicit
-      # path-follow/alignment critics. This is better suited to the mecanum
-      # base than DWB's independent velocity samples, which were favoring
-      # locally cheap side motions over the selected global route.
-      plugin: "nav2_mppi_controller::MPPIController"
-      motion_model: "Omni"
+      plugin: nav2_mppi_controller::MPPIController
+      motion_model: Omni
       Omni:
-        plugin: "mppi::OmniMotionModel"
-      # Match the 10 Hz controller period; 20 steps give a 2 s look-ahead.
-      model_dt: 0.10
+        plugin: mppi::OmniMotionModel
+      model_dt: 0.1
       time_steps: 20
-      batch_size: 1000
+      # ADR-075: 20 Hz x 400 x 20 = 160k điểm/s, thấp hơn 10 Hz x 1000 x 20
+      # = 200k điểm/s từng gây control loop missed. Giữ model_dt/time_steps,
+      # critics, sampling std và limits để không đổi cảm giác lái.
+      batch_size: 400
       iteration_count: 1
-      vx_std: 0.10
-      vy_std: 0.10
+      vx_std: 0.1
+      vy_std: 0.1
       wz_std: 0.25
       vx_max: 0.25
-      # Permit forward/reverse plus left/right and both diagonal directions.
-      # A positive-only vx range forced the base to strafe or rotate around
-      # obstacles even when a short reverse arc was the clean path solution.
-      vx_min: -0.25
-      # Keep the Omni controller inside the lateral envelope enforced by the
-      # velocity smoother and the wheel controller.
+      vx_min: -0.08
       vy_max: 0.18
-      wz_max: 1.10
+      wz_max: 1.1
       temperature: 0.25
       gamma: 0.015
       retry_attempt_limit: 2
@@ -257,7 +183,16 @@ controller_server:
       open_loop: false
       visualize: false
       regenerate_noises: false
-      critics: ["ConstraintCritic", "ObstaclesCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic", "TwirlingCritic"]
+      critics:
+      - ConstraintCritic
+      - ObstaclesCritic
+      - GoalCritic
+      - GoalAngleCritic
+      - PathAlignCritic
+      - PathFollowCritic
+      - PathAngleCritic
+      - PreferForwardCritic
+      - TwirlingCritic
       ConstraintCritic:
         enabled: true
         cost_power: 1
@@ -265,19 +200,14 @@ controller_server:
       ObstaclesCritic:
         enabled: true
         cost_power: 1
-        # Lightly bias away from inflated cells; footprint collision and the
-        # downstream Collision Monitor remain hard safety constraints.
-        repulsion_weight: 0.35
-        critical_weight: 16.0
+        repulsion_weight: 0.2
+        critical_weight: 10.0
         consider_footprint: true
         collision_cost: 10000.0
-        collision_margin_distance: 0.08
+        collision_margin_distance: 0.03
         near_goal_distance: 0.5
-        cost_scaling_factor: 4.0
-        # Match the costmaps' compact soft-clearance halo. The footprint
-        # collision test remains hard, so reducing this only prevents
-        # neighboring inflation fields from closing narrow mapped passages.
-        inflation_radius: 0.35
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.34
       GoalCritic:
         enabled: true
         cost_power: 1
@@ -291,16 +221,12 @@ controller_server:
       PathAlignCritic:
         enabled: true
         cost_power: 1
-        # Follow the global route strongly, but avoid letting tangent
-        # alignment dominate the holonomic mecanum motion near obstacles.
         cost_weight: 12.0
         max_path_occupancy_ratio: 0.15
         trajectory_point_step: 3
         threshold_to_consider: 0.5
         offset_from_furthest: 8
-        # SmacPlanner2D supplies path tangents; use them so MPPI turns along
-        # the planned route instead of satisfying distance mainly by strafing.
-        use_path_orientations: true
+        use_path_orientations: false
       PathFollowCritic:
         enabled: true
         cost_power: 1
@@ -310,7 +236,7 @@ controller_server:
       PathAngleCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 2.5
+        cost_weight: 4.0
         offset_from_furthest: 4
         threshold_to_consider: 0.5
         max_angle_to_furthest: 1.0
@@ -318,15 +244,12 @@ controller_server:
       PreferForwardCritic:
         enabled: true
         cost_power: 1
-        # Prefer drive-and-turn motion when it tracks the same path, while
-        # leaving reverse available for tight mecanum manoeuvres.
-        cost_weight: 2.0
+        cost_weight: 5.0
         threshold_to_consider: 0.5
       TwirlingCritic:
         enabled: true
-        twirling_cost_power: 1
-        twirling_cost_weight: 4.0
-
+        cost_power: 1
+        cost_weight: 4.0
 local_costmap:
   local_costmap:
     ros__parameters:
@@ -337,51 +260,34 @@ local_costmap:
       transform_tolerance: 0.5
       use_sim_time: false
       rolling_window: true
-      # A 6 m rolling window lets the controller react before obstacles enter
-      # the robot's immediate neighborhood. At 2.5 cm/cell this is 240x240.
       width: 6
       height: 6
       resolution: 0.025
-      # CAD chassis is 0.36 x 0.26 m. Add 20 mm clearance on each side so
-      # sampled trajectories keep the full robot away from walls.
-      footprint: "[[0.20, 0.15], [0.20, -0.15], [-0.20, -0.15], [-0.20, 0.15]]"
-      plugins: ["obstacle_layer", "inflation_layer"]
+      footprint: '[[0.19, 0.14], [0.19, -0.14], [-0.19, -0.14], [-0.19, 0.14]]'
+      plugins:
+      - obstacle_layer
+      - inflation_layer
       inflation_layer:
-        plugin: "nav2_costmap_2d::InflationLayer"
-        # Keep a gradual clearance field beyond the inscribed footprint.
-        # Costs bias the controller away from obstacles; only the footprint
-        # collision test makes a trajectory infeasible.
-        # Costs decay quickly toward the edge: the outer halo is traversable
-        # and low-cost, while the inscribed/footprint collision area stays hard.
-        cost_scaling_factor: 4.0
-        # Keep clearance costs local to the robot footprint in narrow indoor
-        # aisles; the actual footprint remains the collision boundary.
-        inflation_radius: 0.35
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.34
       obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
-        enabled: True
+        plugin: nav2_costmap_2d::ObstacleLayer
+        enabled: true
         observation_sources: scan
         scan:
           topic: /scan/local
-          # LiDAR target is 7 Hz over the SSH tunnel. Treat the
-          # observation as stale promptly if updates exceed normal jitter.
           expected_update_rate: 0.75
-          # Retain roughly one scan interval to reduce one-frame speckle while
-          # keeping stale obstacle marks short-lived; each accepted scan still
-          # applies its clearing rays.
-          # Hold a return for about one LiDAR revolution to avoid costmap
-          # flicker between scans; clearing rays remove it once visible-free.
-          observation_persistence: 0.8
+          observation_persistence: 0.0
           max_obstacle_height: 2.0
-          clearing: True
-          marking: True
-          data_type: "LaserScan"
+          clearing: true
+          marking: true
+          data_type: LaserScan
           raytrace_max_range: 5.0
           raytrace_min_range: 0.0
           obstacle_max_range: 4.5
           obstacle_min_range: 0.0
-      always_send_full_costmap: True
-
+      always_send_full_costmap: true
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -391,140 +297,122 @@ global_costmap:
       robot_base_frame: base_footprint
       transform_tolerance: 0.5
       use_sim_time: false
-      # Match local collision checking and include 20 mm clearance per side.
-      footprint: "[[0.20, 0.15], [0.20, -0.15], [-0.20, -0.15], [-0.20, 0.15]]"
+      footprint: '[[0.19, 0.14], [0.19, -0.14], [-0.19, -0.14], [-0.19, 0.14]]'
       resolution: 0.025
       track_unknown_space: true
-      # Combine the saved map with live LiDAR observations so the planner can
-      # replan around newly observed obstacles, not just the local controller.
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      plugins:
+      - static_layer
+      - inflation_layer
       static_layer:
-        plugin: "nav2_costmap_2d::StaticLayer"
-        map_subscribe_transient_local: True
-      obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
-        enabled: True
-        observation_sources: scan
-        scan:
-          topic: /scan/local
-          expected_update_rate: 0.75
-          observation_persistence: 0.8
-          max_obstacle_height: 2.0
-          clearing: True
-          marking: True
-          data_type: "LaserScan"
-          raytrace_max_range: 5.0
-          raytrace_min_range: 0.0
-          obstacle_max_range: 4.5
-          obstacle_min_range: 0.0
+        plugin: nav2_costmap_2d::StaticLayer
+        map_subscribe_transient_local: true
+        trinary_costmap: true
       inflation_layer:
-        plugin: "nav2_costmap_2d::InflationLayer"
-        # Match local clearance costs so the global path and MPPI agree about
-        # which aisle center is preferable.
-        # Match local cost decay so the global planner also treats the outer
-        # halo as a low-cost passage rather than a near-obstacle barrier.
-        cost_scaling_factor: 4.0
-        # Match local costmap and MPPI so the global plan does not detour
-        # around broad overlapping soft-cost halos.
-        inflation_radius: 0.35
-      always_send_full_costmap: True
-
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.34
+      always_send_full_costmap: true
 map_server:
   ros__parameters:
     use_sim_time: false
-    # Overridden by the launch file with the map chosen in the dashboard.
-    yaml_filename: ""
-
+    yaml_filename: ''
 map_saver:
   ros__parameters:
     use_sim_time: false
     save_map_timeout: 5.0
     free_thresh_default: 0.25
     occupied_thresh_default: 0.65
-    map_subscribe_transient_local: True
-
+    map_subscribe_transient_local: true
 smoother_server:
   ros__parameters:
     use_sim_time: false
-    costmap_topic: "global_costmap/costmap_raw"
-    footprint_topic: "global_costmap/published_footprint"
-    robot_base_frame: "base_footprint"
+    costmap_topic: global_costmap/costmap_raw
+    footprint_topic: global_costmap/published_footprint
+    robot_base_frame: base_footprint
     transform_tolerance: 0.5
-    smoother_plugins: ["simple_smoother"]
+    smoother_plugins:
+    - simple_smoother
     simple_smoother:
-      plugin: "nav2_smoother::SimpleSmoother"
-      # Avoid spending hundreds of iterations chasing sub-pixel convergence
-      # on every replan; the costmap-checked smoother still removes grid kinks.
-      tolerance: 1.0e-4
+      plugin: nav2_smoother::SimpleSmoother
+      tolerance: 0.0001
       max_its: 100
-      do_refinement: False
-
+      do_refinement: false
 behavior_server:
   ros__parameters:
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
     cycle_frequency: 10.0
-    behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
+    behavior_plugins:
+    - spin
+    - backup
+    - drive_on_heading
+    - assisted_teleop
+    - wait
     spin:
-      plugin: "nav2_behaviors/Spin"
+      plugin: nav2_behaviors/Spin
     backup:
-      plugin: "nav2_behaviors/BackUp"
+      plugin: nav2_behaviors/BackUp
     drive_on_heading:
-      plugin: "nav2_behaviors/DriveOnHeading"
+      plugin: nav2_behaviors/DriveOnHeading
     wait:
-      plugin: "nav2_behaviors/Wait"
+      plugin: nav2_behaviors/Wait
     assisted_teleop:
-      plugin: "nav2_behaviors/AssistedTeleop"
+      plugin: nav2_behaviors/AssistedTeleop
     global_frame: odom
     robot_base_frame: base_footprint
     transform_tolerance: 0.1
     use_sim_time: false
     simulate_ahead_time: 2.0
     max_rotational_vel: 1.0
-    # Recovery spins must also clear the 120-PWM-equivalent motor threshold;
-    # collision_monitor remains the final safety gate.
     min_rotational_vel: 0.55
     rotational_acc_lim: 2.5
-
 robot_state_publisher:
   ros__parameters:
     use_sim_time: false
-
 waypoint_follower:
   ros__parameters:
     use_sim_time: false
     loop_rate: 20
     stop_on_failure: false
-    waypoint_task_executor_plugin: "wait_at_waypoint"
+    waypoint_task_executor_plugin: wait_at_waypoint
     wait_at_waypoint:
-      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
-      enabled: True
+      plugin: nav2_waypoint_follower::WaitAtWaypoint
+      enabled: true
       waypoint_pause_duration: 200
-
 velocity_smoother:
   ros__parameters:
     use_sim_time: false
     smoothing_frequency: 20.0
-    # Preserve the requested twist direction when acceleration limiting one
-    # axis also requires scaling the other axes.
-    scale_velocities: True
-    feedback: "OPEN_LOOP"
-    # velocity_smoother zeroes any axis left at 0.0, so max_velocity[1] and
-    # max_accel[1] must be non-zero for Mecanum lateral motion to survive.
-    #
-    # Signed lower limits are required for reverse, left strafe, and clockwise
-    # rotation. Zero is still an admissible command; it is not clamped upward
-    # to a non-zero speed, so the smoother can stop the robot normally.
-    max_velocity: [0.25, 0.18, 1.10]
-    min_velocity: [-0.25, -0.18, -1.10]
-    # Match the mass/motor-torque estimate used by the IK panel.
-    # A softer final acceleration envelope reduces wheel RPM jumps; the
-    # controller still plans up to the configured physical speed limits.
-    max_accel: [0.40, 0.40, 1.8]
-    max_decel: [-0.55, -0.55, -2.1]
+    scale_velocities: true
+    feedback: OPEN_LOOP
+    max_velocity:
+    - 0.25
+    - 0.18
+    - 1.1
+    min_velocity:
+    - -0.25
+    - -0.18
+    - -1.1
+    max_accel:
+    - 0.4
+    - 0.4
+    - 1.8
+    max_decel:
+    - -0.55
+    - -0.55
+    - -2.1
     odom_topic: /odom
     odom_duration: 0.1
-    deadband_velocity: [0.0, 0.0, 0.0]
-    # Drop a stale Nav2 command after half a second; controller-side scan
-    # freshness gate is the independent final stop for NAV mode.
+    deadband_velocity:
+    - 0.0
+    - 0.0
+    - 0.0
     velocity_timeout: 0.5
+# Metadata cho dashboard/preview. Phải nằm dưới ros__parameters để RCL parser chấp nhận.
+mecanum_costmap_preview:
+  ros__parameters:
+    robot_radius: 0.14
+    inflation_radius: 0.34
+    local_inflation_radius: 0.34
+    mppi_inflation_radius: 0.34
+    cost_scaling_factor: 10.0

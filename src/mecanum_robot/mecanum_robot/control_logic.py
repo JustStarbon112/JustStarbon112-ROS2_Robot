@@ -14,11 +14,56 @@ from typing import Iterable, List, Optional, Sequence, Set
 # couple of lost frames while still reporting a real disconnect quickly.
 LINK_FRESH_TIMEOUT_S = 3.0
 
-# Keep the MIT phone slider within the same manual-PWM envelope as the
-# dashboard/gamepad. The manual lower bound is 140 PWM, selected from the
-# reported loaded-drive output/RPM data as a practical breakaway floor.
-MANUAL_PWM_MIN = 140
-MANUAL_PWM_MAX = 255
+# ADR-039: một thang PWM 100–200 cho mọi chế độ (tự do/tay cầm, AI, AUTO, MIT, và thanh Nav2 riêng).
+# Động cơ 60 rpm: PWM 100 ≈ 30 rpm, PWM 200 ≈ 60 rpm (firmware STM32 coi 200 là trần dùng được, trên 200 bị kẹp).
+PWM_MIN = 100
+PWM_MAX = 200
+MANUAL_PWM_MIN = PWM_MIN
+MANUAL_PWM_MAX = PWM_MAX
+
+
+def clamp_pwm(pwm) -> int:
+    """PWM ra lệnh: 0 = dừng, khác 0 ⇒ kẹp trong [100, 200]."""
+    try:
+        value = int(round(float(pwm)))
+    except (TypeError, ValueError):
+        return 0
+    return 0 if value <= 0 else max(PWM_MIN, min(PWM_MAX, value))
+
+
+def pwm_fraction(pwm) -> float:
+    """Tỉ lệ tốc độ tối đa của bánh ứng với PWM: 100 ⇒ 0.5 (30 rpm), 200 ⇒ 1.0 (60 rpm), 0 ⇒ 0."""
+    return clamp_pwm(pwm) / float(PWM_MAX)
+
+
+def pwm_to_rpm(pwm, max_rpm: float = 60.0) -> float:
+    return float(max_rpm) * pwm_fraction(pwm)
+
+
+def pwm_speed_mps(pwm, max_wheel_mps: float) -> float:
+    return float(max_wheel_mps) * pwm_fraction(pwm)
+
+# Controller modes (ADR-030 adds NL: the local AI assistant drives through
+# /cmd_vel_nl with exactly the MANUAL safety envelope — single owner, 0.6 s
+# command-loss stop, manual PWM cap, heading hold). STOP stays the default.
+CONTROL_MODES = ("AUTO", "MANUAL", "MIT", "NAV", "NL")
+# Modes whose wheel commands come from a laptop Twist stream and must stop when
+# that stream goes silent for 0.6 s.
+TWIST_STREAM_MODES = ("MANUAL", "MIT", "NAV", "NL")
+# Operator-style modes that use the manual PWM envelope.
+MANUAL_ENVELOPE_MODES = ("MANUAL", "MIT", "NL")
+
+
+def normalize_control_mode(requested: str) -> str:
+    """Unknown or empty mode requests fall back to STOP (never to a moving mode)."""
+    mode = str(requested or "").strip().upper()
+    return mode if mode in CONTROL_MODES else "STOP"
+
+
+def mcu_mode_for(mode: str) -> str:
+    """Laptop-side owners (NAV, MIT, NL) drive the MCU through its MANUAL wheel protocol."""
+    return "MANUAL" if mode in ("NAV", "MIT", "NL") else mode
+
 
 # Fixed in-place turn rate used by the DS4 trigger combinations and the MIT
 # phone's two dedicated rotation buttons. ROS +wz is counter-clockwise.
@@ -68,6 +113,51 @@ def nav_low_speed_boost_factor(
     if abs(wz_radps) > 1e-6:
         factor = min(factor, float(max_rotation_radps) / abs(float(wz_radps)))
     return max(1.0, factor)
+
+
+def nav_command_is_noise(
+    xy_speed_mps: float,
+    wz_radps: float,
+    xy_threshold_mps: float = 0.008,
+    wz_threshold_radps: float = 0.03,
+) -> bool:
+    """True when a Nav2 command is planner/smoother noise and should be zeroed.
+
+    ADR-146: the old fixed 0.02 m/s / 0.12 rad/s deadzone also swallowed MPPI's
+    final-approach commands (log: 0.016 m/s, wz -0.043), so the robot froze
+    8-16 cm from the goal and the goal never succeeded.  Only commands below
+    both (much smaller) thresholds are treated as noise; anything larger goes on
+    to ``nav_low_speed_boost_factor``.
+    """
+    return (
+        abs(float(xy_speed_mps)) <= float(xy_threshold_mps)
+        and abs(float(wz_radps)) < float(wz_threshold_radps)
+    )
+
+
+def slam_teleop_smooth_factor(
+    encoder_age_s: float,
+    start_s: float,
+    hold_s: float,
+) -> float:
+    """ADR-084: hệ số giảm dần lệnh tay trước ngưỡng dừng cứng khi encoder trễ.
+
+    ADR-050 bắt buộc dừng lệnh MANUAL khi ESP32 encoder cũ hơn ``hold_s`` để
+    không chạy mù làm nhòe map SLAM. Chuyển từ tốc độ thường sang zero ngay lập
+    tức tạo cảm giác giật. Khi user bật opt-in, hàm này giảm twist tuyến tính
+    từ ``start_s`` tới ``hold_s``; tại/kể từ ``hold_s`` trả về 0 để guard cũ vẫn
+    dừng hẳn. Không bao giờ trả về > 1 và không kéo dài vùng chạy mù.
+    """
+    start = float(start_s)
+    hold = float(hold_s)
+    if not (0.0 <= start < hold):
+        raise ValueError("start_s must be >= 0 and strictly below hold_s")
+    age = float(encoder_age_s)
+    if age <= start:
+        return 1.0
+    if age >= hold:
+        return 0.0
+    return max(0.0, min(1.0, (hold - age) / (hold - start)))
 
 
 def laser_scan_duration_s(time_increment: float, ray_count: int) -> float:
@@ -795,3 +885,109 @@ def parse_wheel_pid(data: dict) -> Optional[dict]:
         }
     except (TypeError, ValueError):
         return None
+
+
+# ---------------------------------------------------------------- ADR-041/076: camera/YOLO thấy người ⇒ Nav2 đi chậm
+NAV_PERSON_SPEED_PCT = 40.0
+# ADR-076: /scene chạy 2 Hz khi AI busy; hold 3.5 s chịu được một khung trễ/bỏ lỡ
+# để speed limit không nhảy 40 % ↔ 100 % mỗi ~2 s (log 01:02:49-55).
+NAV_PERSON_HOLD_S = 3.5
+
+
+def nav_speed_percent(base_pct: float, person_age_s: Optional[float], enabled: bool,
+                      slow_pct: float = NAV_PERSON_SPEED_PCT, hold_s: float = NAV_PERSON_HOLD_S) -> float:
+    """Giới hạn tốc độ Nav2 (%): có người gần trong ``hold_s`` giây ⇒ min(base, slow). CHỈ GIẢM, không bao giờ tăng."""
+    base = max(0.0, min(100.0, float(base_pct)))
+    if enabled and person_age_s is not None and 0.0 <= person_age_s <= hold_s:
+        return min(base, float(slow_pct))
+    return base
+
+
+# ---------------------------------------------------------------- ADR-046: thanh PWM tay = giới hạn TỐC ĐỘ bánh khi có PID
+#: Sàn duty khi bánh đang được lái tay có PID (firmware nhận 120–140; đo 2026-11-20 kê bánh: PWM 128 ⇒ 0 rpm, 153 ⇒ 13–16 rpm).
+MANUAL_BREAKAWAY_PWM_FLOOR = 140
+
+
+def manual_speed_capped_twist(vx: float, vy: float, wz: float, slider_pwm: int, wheelbase: float, track: float,
+                              wheel_radius: float, max_rpm: float) -> tuple:
+    """Co (vx, vy, wz) cho bánh nhanh nhất ≤ pwm_to_rpm(slider) (100 ≈ 30 rpm, 200 ≈ 60 rpm) — giữ nguyên hướng/tỉ lệ 4 bánh."""
+    from .kinematics import body_to_wheel_rpm
+    cap = pwm_to_rpm(slider_pwm, max_rpm)
+    peak = max((abs(v) for v in body_to_wheel_rpm(vx, vy, wz, wheelbase, track, wheel_radius, max_rpm)), default=0.0)
+    if cap <= 0.0 or peak <= cap:
+        return vx, vy, wz
+    s = cap / peak
+    return vx * s, vy * s, wz * s
+
+
+
+class ScanLatencyGate:
+    """ADR-150: reject LaserScans that the tunnel delivered late.
+
+    ``latency = receipt wall time - original Pi stamp`` includes the Pi/laptop
+    clock offset, so a sliding-window minimum is used as the baseline and only
+    the *excess* latency is judged. A scan that sat in the tunnel for ~1 s would
+    otherwise be restamped as fresh and drawn at the robot's current pose,
+    creating phantom obstacles in free space.
+    """
+
+    def __init__(self, max_extra_latency_s: float = 0.35, window_s: float = 30.0,
+                 rebaseline_after_s: float = 3.0) -> None:
+        self.max_extra_latency_s = float(max_extra_latency_s)
+        self.window_s = max(1.0, float(window_s))
+        # A sustained offset (e.g. timesyncd stepping the Pi clock) is not a
+        # backlog: after this long of uninterrupted "late" scans, re-baseline.
+        self.rebaseline_after_s = max(0.5, float(rebaseline_after_s))
+        self._samples = []  # (receipt_time, latency)
+        self._late_since: Optional[float] = None
+        self.last_extra_s = 0.0
+        self.rebaselines = 0
+
+    @property
+    def enabled(self) -> bool:
+        return self.max_extra_latency_s > 0.0
+
+    def baseline(self) -> Optional[float]:
+        return min(lat for _t, lat in self._samples) if self._samples else None
+
+    def is_late(self, receipt_time_s: float, stamp_time_s: float) -> bool:
+        """Record one scan; True when it should not reach SLAM/AMCL/Nav2."""
+        if not self.enabled or stamp_time_s <= 0.0:
+            self.last_extra_s = 0.0
+            return False
+        latency = float(receipt_time_s) - float(stamp_time_s)
+        cutoff = float(receipt_time_s) - self.window_s
+        self._samples = [(t, lat) for t, lat in self._samples if t >= cutoff]
+        self._samples.append((float(receipt_time_s), latency))
+        base = self.baseline()
+        self.last_extra_s = max(0.0, latency - base) if base is not None else 0.0
+        if self.last_extra_s <= self.max_extra_latency_s:
+            self._late_since = None
+            return False
+        if self._late_since is None:
+            self._late_since = float(receipt_time_s)
+        elif float(receipt_time_s) - self._late_since >= self.rebaseline_after_s:
+            self._samples = [(float(receipt_time_s), latency)]
+            self._late_since = None
+            self.last_extra_s = 0.0
+            self.rebaselines += 1
+            return False
+        return True
+
+
+# ADR-153: giảm tốc Nav2 khi tunnel/telemetry xấu — mỗi lần đứng tunnel robot đi mù ít hơn.
+LINK_EVENT_WINDOW_S = 10.0
+
+
+def link_speed_factor(event_times: Sequence[float], now: float,
+                      window_s: float = LINK_EVENT_WINDOW_S) -> float:
+    """Hệ số tốc độ theo số sự kiện link xấu (scan trễ bị bỏ, encoder stale) trong ``window_s`` gần nhất.
+
+    0–2 sự kiện ⇒ 1.0; 3–7 ⇒ 0.6; ≥8 ⇒ 0.4. Hết sự kiện trong cửa sổ ⇒ tự về 1.0.
+    """
+    recent = sum(1 for t in event_times if 0.0 <= now - t <= window_s)
+    if recent >= 8:
+        return 0.4
+    if recent >= 3:
+        return 0.6
+    return 1.0

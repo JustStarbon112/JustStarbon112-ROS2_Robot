@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One-click launcher for the control app and both hardware RViz windows."""
 
+import json
 import os
 import fcntl
 from pathlib import Path
@@ -13,6 +14,70 @@ import time
 
 
 WORKSPACE = Path(__file__).resolve().parent
+sys.path.insert(0, str(WORKSPACE / "src" / "mecanum_robot"))
+from mecanum_robot.dds_health import (
+    dds_probe_env,
+    ensure_fastdds_profile,
+    parse_status_probe,
+    wait_for_hardware_dds,
+    tun_peer_alive,
+)
+
+
+def dds_topic_sample(*args, **kwargs):
+    from mecanum_robot import dds_health
+    return dds_health.dds_topic_sample(*args, **kwargs)
+
+
+def _fresh_age(value, limit_s: float) -> bool:
+    return isinstance(value, (int, float)) and 0.0 <= float(value) < limit_s
+
+
+def _parse_slam_voxel_arg(argv):
+    """ADR-079: tách cờ bật node fusion SLAM; không đổi env, chỉ forward xuống dashboard."""
+    enabled = False
+    for index in range(len(argv) - 1, -1, -1):
+        if argv[index] == "--slam-voxel":
+            enabled = True
+            del argv[index]
+    return enabled
+
+
+def _parse_voxel_global_arg(argv):
+    """ADR-080: tách cờ bật global Voxel Layer; dashboard đọc env do package app đặt."""
+    enabled = False
+    for index in range(len(argv) - 1, -1, -1):
+        if argv[index] == "--voxel-global":
+            enabled = True
+            del argv[index]
+    return enabled
+
+
+def pi_hardware_status_visible(discovery_endpoint, workspace, timeout_s=5.0):
+    raw = dds_topic_sample(discovery_endpoint, "/robot/hardware/status", workspace, timeout_s, field="data")
+    if not raw:
+        return False
+    status = parse_status_probe(raw)
+    if status is None or status.get("src") != "pi_hardware_bridge":
+        return False
+    return (
+        status.get("esp32_connected") is True
+        and _fresh_age(status.get("esp32_age_s"), 3.0)
+        and status.get("stm32_connected") is True
+        and _fresh_age(status.get("stm32_age_s"), 2.0)
+    )
+
+
+def hardware_dds_report(discovery_endpoint, workspace, include_imu=True, imu_timeout_s=15.0):
+    report = {
+        "ESP32/STM32 (/robot/hardware/status)": pi_hardware_status_visible(discovery_endpoint, workspace),
+        "LiDAR (/scan_full)": dds_topic_sample(discovery_endpoint, "/scan_full", workspace) is not None,
+    }
+    if include_imu:
+        report["IMU (/imu/data_raw)"] = dds_topic_sample(
+            discovery_endpoint, "/imu/data_raw", workspace, timeout_s=imu_timeout_s
+        ) is not None
+    return report
 
 
 def stop_process_group(process: subprocess.Popen) -> None:
@@ -76,6 +141,76 @@ def discovery_server_ready() -> bool:
         return False
 
 
+DISCOVERY_SERVICE = "fastdds-discovery.service"
+DISCOVERY_STALE_AFTER_S = 600.0
+DISCOVERY_SUDOERS_HINT = "sudo ./tools/systemd/install_laptop_units.sh"
+
+
+def discovery_server_age_s(show_output: str, uptime_s: float) -> "float | None":
+    """ADR-151: tuổi server từ `systemctl show -p ActiveState -p ActiveEnterTimestampMonotonic`."""
+    values = dict(
+        line.split("=", 1) for line in show_output.splitlines() if "=" in line
+    )
+    if values.get("ActiveState") != "active":
+        return None
+    try:
+        entered_us = int(values.get("ActiveEnterTimestampMonotonic", "0"))
+    except ValueError:
+        return None
+    if entered_us <= 0:
+        return None
+    return max(0.0, float(uptime_s) - entered_us / 1e6)
+
+
+def should_refresh_discovery(age_s: "float | None", env=None) -> bool:
+    env = os.environ if env is None else env
+    if str(env.get("MECANUM_REFRESH_DISCOVERY", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return False
+    return age_s is not None and age_s >= DISCOVERY_STALE_AFTER_S
+
+
+def refresh_discovery_server_if_stale(runner=subprocess.run) -> bool:
+    """ADR-151: Fast DDS 2.6 Discovery Server tích participant cũ qua mỗi lần bật/tắt app/Nav2.
+
+    Lượt 19:55: server 120% CPU, 11 654 lỗi `Matching unexisting participant` từ 15:11; lifecycle Nav2
+    (service/bond) phản hồi 7-40 s. Lượt tốt duy nhất (15:16) chạy ngay sau khi server mới khởi động.
+    Chỉ gọi khi app vừa giữ khoá một-instance (chưa có node laptop) — KHÔNG restart lúc robot đang chạy.
+    """
+    try:
+        show = runner(
+            ["systemctl", "show", "-p", "ActiveState", "-p", "ActiveEnterTimestampMonotonic", DISCOVERY_SERVICE],
+            capture_output=True, text=True, timeout=3.0,
+        )
+        uptime_s = float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return False
+    age_s = discovery_server_age_s(getattr(show, "stdout", "") or "", uptime_s)
+    if not should_refresh_discovery(age_s):
+        return False
+    minutes = int(age_s // 60)
+    print(
+        f"[app.py] Discovery Server đã chạy {minutes // 60}h{minutes % 60:02d}m; làm mới để xoá participant cũ "
+        "(tránh Nav2 lifecycle/bond chậm) [ADR-151].",
+        flush=True,
+    )
+    try:
+        result = runner(
+            ["sudo", "-n", "/usr/bin/systemctl", "restart", DISCOVERY_SERVICE],
+            capture_output=True, text=True, timeout=15.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is None or result.returncode != 0:
+        print(
+            "[app.py] Không làm mới được Discovery Server (thiếu quyền sudo NOPASSWD). Cài một lần: "
+            f"{DISCOVERY_SUDOERS_HINT}  (tuỳ chọn, giúp phía Pi). Nav2/AMCL/SLAM đã dùng discovery cục bộ [ADR-152] nên vẫn chạy bình thường.",
+            file=sys.stderr, flush=True,
+        )
+        return False
+    print("[app.py] Đã làm mới Discovery Server; chờ Pi tham gia lại.", flush=True)
+    return True
+
+
 def wait_for_discovery_server(timeout_s: float = 12.0) -> bool:
     """Wait briefly for systemd to restore the UDP discovery endpoint."""
     deadline = time.monotonic() + timeout_s
@@ -84,6 +219,7 @@ def wait_for_discovery_server(timeout_s: float = 12.0) -> bool:
             return True
         time.sleep(0.5)
     return discovery_server_ready()
+
 
 
 def tunnel_command(action: str) -> list[str]:
@@ -186,14 +322,24 @@ def main() -> int:
         print("  colcon build --symlink-install --packages-select mecanum_robot", file=sys.stderr)
         return 2
 
+    args = sys.argv[1:]
+    slam_voxel = _parse_slam_voxel_arg(args)
+    voxel_global = _parse_voxel_global_arg(args)
+
     discovery_endpoint = os.environ.get(
         "MECANUM_DISCOVERY_SERVER", "10.200.0.1:11812"
     ).strip()
-    fastdds_profile = WORKSPACE / "tools" / "fastdds" / "laptop.xml"
+    # ADR-117: profile phải chứa IP WSL hiện tại, nếu không service lifecycle
+    # Nav2 (change_state/get_state) timeout dù topic vẫn chạy qua SHM.
+    fastdds_profile = ensure_fastdds_profile(WORKSPACE)
     command = (
         "source /opt/ros/humble/setup.bash && "
         f"source {shlex.quote(str(setup_file))} && "
-        "export ROS_DOMAIN_ID=17 ROS_LOCALHOST_ONLY=0 "
+        "export ROS_DOMAIN_ID=17 ROS_LOCALHOST_ONLY=0 ROS_SUPER_CLIENT=TRUE "
+        # ADR-012: dashboard cũng phải là super-client như mọi lệnh ros2 CLI.
+        # Thiếu biến này (bản app.py cũ) thì discovery server trả endpoint Pi
+        # không khớp participant dashboard ⇒ mọi topic ESP32/STM32/IMU/LiDAR
+        # vô hình dù `ros2 topic info` chạy tay với SUPER_CLIENT thấy đủ publisher.
         # Discovery qua FastDDS Discovery Server (xem tools/TUNNEL.md).
         #
         # Tunnel SSH khong mang multicast, nen discovery mac dinh (multicast +
@@ -208,10 +354,12 @@ def main() -> int:
         f"ROS_DISCOVERY_SERVER={shlex.quote(discovery_endpoint)} "
         f"FASTRTPS_DEFAULT_PROFILES_FILE={shlex.quote(str(fastdds_profile))} && "
         "exec ros2 run mecanum_robot dashboard"
+        + (" --slam-voxel" if slam_voxel else "")
+        + (" --voxel-global" if voxel_global else "")
     )
     print(
         f"[app.py] DDS laptop: domain=17, Discovery Server={discovery_endpoint}, "
-        f"profile={fastdds_profile}",
+        f"profile={fastdds_profile}, ROS_SUPER_CLIENT=TRUE",
         flush=True,
     )
     tunnel_started = ensure_pi_tunnel()
@@ -227,6 +375,9 @@ def main() -> int:
         print("           ping -c 3 192.168.137.67", file=sys.stderr)
         print("  Khi ping OK, chay lai: python3 app.py", file=sys.stderr)
         return 4
+    if refresh_discovery_server_if_stale():
+        # Pi clients re-announce to the fresh server; give them a moment before the hardware probe.
+        time.sleep(3.0)
     if not wait_for_discovery_server():
         endpoint = os.environ.get("MECANUM_DISCOVERY_SERVER", "10.200.0.1:11812")
         print(
@@ -238,11 +389,36 @@ def main() -> int:
             file=sys.stderr,
         )
         return 5
-    child = subprocess.Popen(
-        ["/bin/bash", "-lc", command],
-        cwd=str(WORKSPACE),
-        start_new_session=True,
-    )
+    # TCP ping đã OK chưa chứng minh Pi participant đã tham gia lại.
+    # Trước khi mở dashboard, đòi ít nhất một mẫu thật trên cả 3 đường dữ liệu;
+    # nếu chưa có thì chờ ngắn (Pi khởi động lại DDS sau tunnel ~vài giây).
+    report = wait_for_hardware_dds(discovery_endpoint, WORKSPACE)
+    for name, ok in report.items():
+        print(f"[app.py] {name}: {'CÓ dữ liệu' if ok else 'CHƯA thấy dữ liệu'}", flush=True)
+    if not all(report.values()):
+        print(
+            "[app.py] Cảnh báo: tunnel/Discovery Server lên nhưng một số cảm biến Pi chưa có mẫu. "
+            "Dashboard vẫn mở để chẩn đoán; kiểm tra `docker logs mecanum_hardware_gateway` trên Pi.",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    def start_dashboard() -> subprocess.Popen:
+        # Truyền env cả ở đây lẫn trong `command` (bash -lc) để không phụ thuộc
+        # vào env của terminal đã gọi app.py.
+        env = dds_probe_env(discovery_endpoint)
+        # Dashboard chạy bằng `ros2 run` ⇒ import bản cài trong install/, nơi
+        # `parents[3]` không còn là repo root. Truyền root thật xuống để mọi
+        # helper (profile/setup.sh/RViz/cleanup) không đoán sai.
+        env["MECANUM_WORKSPACE"] = str(WORKSPACE)
+        return subprocess.Popen(
+            ["/bin/bash", "-lc", command],
+            cwd=str(WORKSPACE),
+            start_new_session=True,
+            env=env,
+        )
+
+    child = start_dashboard()
 
     stopping = False
 
@@ -259,12 +435,43 @@ def main() -> int:
 
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
+    # Dashboard được mở trước khi tunnel hồi sẽ giữ participant DDS cũ và
+    # không bao giờ thấy Pi dù `ros2 topic info` mới thấy đủ publisher. Tự
+    # khởi động lại dashboard MỘT lần khi phát hiện stale, có rate-limit và
+    # chỉ khi tun0 thật sự up — không đụng gateway/Pi, không đụng an toàn.
+    next_dds_check = time.monotonic() + 20.0
+    last_dds_warning = 0.0
     try:
         while child.poll() is None:
             time.sleep(0.10)
+            now = time.monotonic()
+            if stopping or now < next_dds_check:
+                continue
+            next_dds_check = now + 20.0
+            report = hardware_dds_report(discovery_endpoint, WORKSPACE, imu_timeout_s=5.0)
+            if all(report.values()):
+                continue
+            if now - last_dds_warning < 60.0:
+                continue
+            last_dds_warning = now
+            failed = ", ".join(name for name, ok in report.items() if not ok)
+            print(
+                f"[app.py] Cảnh báo DDS: probe chưa thấy mẫu mới ({failed}); có thể do trễ tunnel/DDS. "
+                "Không tự restart dashboard; bấm 'Kiểm tra lại DDS' trong dashboard hoặc kiểm tra tunnel/DDS.",
+                flush=True,
+            )
         return int(child.returncode or 0)
     finally:
         stop_process_group(child)
+        # Lưới an toàn thứ hai: dashboard thoát/bị giết mà launch con (start_new_session) vẫn sống ⇒ dừng theo sổ.
+        try:
+            sys.path.insert(0, str(WORKSPACE / "src" / "mecanum_robot"))
+            from mecanum_robot.process_groups import stop_registered
+            leftover = stop_registered()
+            if leftover:
+                print(f"[app.py] Đã dừng {len(leftover)} nhóm tiến trình còn sót: {leftover}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[app.py] Không dọn được tiến trình còn sót: {exc}", file=sys.stderr, flush=True)
         if tunnel_started:
             stop_pi_tunnel()
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)

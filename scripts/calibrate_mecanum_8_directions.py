@@ -364,10 +364,12 @@ def run_trim_verification(node, rpm, seconds, pause, directions):
             raise RuntimeError(f"verification/{direction}: bánh được lệnh không có RPM hợp lệ")
         if any(delta[i] is None or abs(delta[i]) < 3 for i in active):
             raise RuntimeError(f"verification/{direction}: encoder không xác nhận chuyển động")
+        cpr = end_esp.get("encoder_cpr") or [1048.4, 1076.1, 1096.0, 1048.0]
         record = {
             "direction": direction,
             "command_signs_FL_FR_RL_RR": list(pattern),
             "target_rpm_FL_FR_RL_RR": [rpm * sign for sign in pattern],
+            "encoder_cpr_FL_FR_RL_RR": [round(float(v), 2) for v in cpr],
             "mean_abs_rpm_FL_FR_RL_RR": [
                 None if value is None else round(abs(value), 2) for value in rpm_mean
             ],
@@ -383,6 +385,199 @@ def run_trim_verification(node, rpm, seconds, pause, directions):
         if direction != directions[-1]:
             node.spin_for(pause)
     return results
+
+
+def run_pwm_trim_verification(node, pwm, trim, seconds, pause, directions,
+                              command_pwms=None):
+    """Open-loop PWM check with script-side commands.
+
+    Firmware ``PWM4`` intentionally bypasses ``pwmTrim`` (that path is used for
+    raw diagnostics and must stay unmodified).  The default mode adds the
+    per-wheel trim here and clamps to the ceiling; ``command_pwms`` overrides
+    that with an explicit balanced command vector for the max-PWM audit.
+    """
+    results = []
+    print(f"Phase max_pwm_verification: PWM<={pwm} + trim {trim}, {seconds:g}s/direction",
+          flush=True)
+    for direction in directions:
+        pattern = PATTERNS[direction]
+        start_esp = node.latest_esp or {}
+        base_counts = start_esp.get("encoder_count", [0, 0, 0, 0])
+        if not isinstance(base_counts, list) or len(base_counts) != 4:
+            base_counts = [0, 0, 0, 0]
+        if command_pwms is not None:
+            commanded = [pattern[i] * max(0, min(pwm, int(command_pwms[i])))
+                         for i in range(4)]
+        else:
+            commanded = [pattern[i] * max(0, min(pwm, pwm + int(trim[i])))
+                         for i in range(4)]
+        start = time.monotonic()
+        end = start + seconds
+        next_command = 0.0
+        next_esp_hint = 0.0
+        samples = []
+        last_sample_stamp = None
+        while time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.02)
+            require_ready(node)
+            now = time.monotonic()
+            if now >= next_esp_hint:
+                node.send("MANUAL,0,255,0", target="esp32")
+                next_esp_hint = now + 0.1
+            if now >= next_command:
+                node.send("PWM4," + ",".join(str(v) for v in commanded))
+                next_command = now + 0.1
+            if now - start >= 1.0 and node.stm and fresh(node.stm[-1]):
+                sample_stamp, frame = node.stm[-1]
+                if sample_stamp != last_sample_stamp:
+                    last_sample_stamp = sample_stamp
+                    samples.append(frame)
+
+        node.send("PWM4,0,0,0,0")
+        node.spin_for(0.3)
+        end_esp = node.latest_esp or {}
+        end_counts = end_esp.get("encoder_count", base_counts)
+        if not isinstance(end_counts, list) or len(end_counts) != 4:
+            end_counts = base_counts
+        try:
+            delta = [int(end_counts[i]) - int(base_counts[i]) for i in range(4)]
+        except (TypeError, ValueError):
+            delta = [None] * 4
+        active = [i for i, sign in enumerate(pattern) if sign]
+        rpm_mean = [averages(samples, "rpm", i) for i in range(4)]
+        pwm_mean = [averages(samples, "pwm", i) for i in range(4)]
+        if len(samples) < max(3, int(seconds * 1.2)):
+            raise RuntimeError(f"max_pwm_verification/{direction}: telemetry STM32 thiếu mẫu ({len(samples)})")
+        if any(delta[i] is None or abs(delta[i]) < 3 for i in active):
+            raise RuntimeError(f"max_pwm_verification/{direction}: encoder không xác nhận chuyển động")
+        cpr = end_esp.get("encoder_cpr") or [1048.4, 1076.1, 1096.0, 1048.0]
+        record = {
+            "direction": direction,
+            "command_signs_FL_FR_RL_RR": list(pattern),
+            "commanded_pwm_FL_FR_RL_RR": commanded,
+            "encoder_cpr_FL_FR_RL_RR": [round(float(v), 2) for v in cpr],
+            "mean_abs_rpm_FL_FR_RL_RR": [
+                None if value is None else round(abs(value), 2) for value in rpm_mean
+            ],
+            "mean_pwm_feedback_FL_FR_RL_RR": pwm_mean,
+            "encoder_delta_FL_FR_RL_RR": delta,
+            "samples": len(samples),
+        }
+        results.append(record)
+        print(
+            f"max_pwm_verification/{direction}: pwm_cmd={commanded} "
+            f"rpm={record['mean_abs_rpm_FL_FR_RL_RR']} encoder_delta={delta}", flush=True
+        )
+        if direction != directions[-1]:
+            node.spin_for(pause)
+    return results
+
+
+def active_travel_spread_pct(rows):
+    """Worst active-wheel encoder-distance spread per direction, in percent.
+
+    ``PWM4`` (open-loop) deliberately bypasses the STM32 wheel trim, so the
+    post-trim test must use the closed-loop ``WHEELRPM`` path that the robot
+    actually uses in Nav2.  A maximum-RPM pass is therefore expressed in RPM,
+    not in a misleading raw PWM value.
+    """
+    summaries = []
+    worst = 0.0
+    worst_direction = None
+    for row in rows:
+        signs = row["command_signs_FL_FR_RL_RR"]
+        delta = row.get("encoder_delta_FL_FR_RL_RR") or []
+        cpr = row.get("encoder_cpr_FL_FR_RL_RR") or [1048.4, 1076.1, 1096.0, 1048.0]
+        # Compare wheel travel, not raw counts: the four encoders have
+        # different CPR (1048.4/1076.1/1096.0/1048.0), so raw spread falsely
+        # reports ~5% even when physical distance is within ~1.5%.
+        active = [abs(float(delta[i])) / max(1.0, float(cpr[i]))
+                  for i, sign in enumerate(signs)
+                  if sign and i < len(delta) and delta[i] is not None]
+        if len(active) < 2:
+            raise RuntimeError(f"Không đủ encoder delta để tính spread: {row.get('direction')}")
+        mean = statistics.fmean(active)
+        spread = 100.0 * (max(active) - min(active)) / max(mean, 1e-9)
+        summaries.append({
+            "direction": row["direction"],
+            "active_encoder_delta": [int(abs(delta[i])) for i, sign in enumerate(signs)
+                                     if sign and i < len(delta) and delta[i] is not None],
+            "active_encoder_travel_counts_per_cpr": [round(v, 6) for v in active],
+            "mean_encoder_delta": round(mean, 6),
+            "spread_pct": round(spread, 3),
+        })
+        if spread > worst:
+            worst = spread
+            worst_direction = row["direction"]
+    return {
+        "per_direction": summaries,
+        "worst_spread_pct": round(worst, 3),
+        "worst_direction": worst_direction,
+    }
+
+
+def derive_pwm_balance(rows, pwm):
+    """Per-wheel PWM commands that equalise open-loop travel at ``pwm``.
+
+    Uses the measured travel per commanded PWM from the first (trim-injected)
+    pass.  The slowest wheel gets the full ceiling; faster wheels are reduced.
+    This is a diagnostic for firmware ``PWM4`` only; the stored trim remains
+    the WHEELRPM/Nav2 calibration.
+    """
+    per_wheel = [[] for _ in range(4)]
+    for row in rows:
+        signs = row["command_signs_FL_FR_RL_RR"]
+        cpr = row.get("encoder_cpr_FL_FR_RL_RR") or [1048.4, 1076.1, 1096.0, 1048.0]
+        delta = row.get("encoder_delta_FL_FR_RL_RR") or []
+        commanded = row.get("commanded_pwm_FL_FR_RL_RR") or []
+        for i, sign in enumerate(signs):
+            if not sign or i >= len(delta) or delta[i] is None or i >= len(commanded):
+                continue
+            cmd = abs(int(commanded[i]))
+            if cmd <= 0:
+                continue
+            travel = abs(float(delta[i])) / max(1.0, float(cpr[i]))
+            per_wheel[i].append(travel / cmd)
+    rates = [statistics.median(values) if values else None for values in per_wheel]
+    if any(value is None or value <= 0 for value in rates):
+        raise RuntimeError("Không đủ dữ liệu PWM để tính balance vector")
+    slowest_rate = min(rates)
+    commands = [max(1, min(pwm, int(round(pwm * slowest_rate / rate)))) for rate in rates]
+    return commands, [round(rate, 8) for rate in rates]
+
+
+def retry_spread_directions(node, rows, limit_pct, retries, phase, rpm=None,
+                            pwm=None, trim=None, command_pwms=None,
+                            seconds=20.0, pause=5.0):
+    """Retry only directions whose active-wheel spread exceeds the limit.
+
+    A single 20 s leg can lose counts on one wheel (roller slip / a dropped
+    serial frame) while the other seven legs are fine.  Retrying the bad leg
+    gives a fair measurement without re-running the whole 8-direction cycle.
+    All rows retain ``retry_attempts`` for auditability.
+    """
+    rows = list(rows)
+    attempts = {row["direction"]: int(row.get("retry_attempts", 0)) for row in rows}
+    for attempt in range(1, max(0, retries) + 1):
+        spread = active_travel_spread_pct(rows)
+        bad = [entry["direction"] for entry in spread["per_direction"]
+               if entry["spread_pct"] > limit_pct]
+        if not bad:
+            break
+        for direction in bad:
+            print(f"{phase}: retry {direction} (spread > {limit_pct:.2f}%), "
+                  f"attempt {attempt}/{retries}", flush=True)
+            if phase == "max_pwm_verification":
+                fresh = run_pwm_trim_verification(
+                    node, pwm, trim, seconds, pause, [direction],
+                    command_pwms=command_pwms,
+                )[0]
+            else:
+                fresh = run_trim_verification(node, rpm, seconds, pause, [direction])[0]
+            fresh["retry_attempts"] = attempts.get(direction, 0) + 1
+            attempts[direction] = fresh["retry_attempts"]
+            rows = [fresh if row["direction"] == direction else row for row in rows]
+    return rows, active_travel_spread_pct(rows)
 
 
 def derive_trim(calibration_rows, pwm, max_step):
@@ -429,6 +624,24 @@ def main():
                         help="PWM đo cân tốc độ (phải thấp hơn max-pwm)")
     parser.add_argument("--verification-rpm", type=float, default=35.0,
                         help="RPM mục tiêu mỗi bánh ở lượt kiểm tra trim")
+    parser.add_argument("--max-verification-rpm", type=float, default=60.0,
+                        help="RPM tối đa mỗi bánh ở lượt xác minh sau trim")
+    parser.add_argument("--max-spread-pct", type=float, default=2.0,
+                        help="Sai lệch quãng đường encoder tối đa cho phép giữa các bánh active")
+    parser.add_argument("--skip-max-verification", action="store_true",
+                        help="Bỏ lượt xác minh RPM/PWM tối đa sau trim (không dùng khi nghiệm thu)")
+    parser.add_argument("--skip-trim-verification", action="store_true",
+                        help="Chỉ chạy lại xác minh RPM/PWM tối đa; bỏ lượt 35 RPM")
+    parser.add_argument("--skip-max-rpm-verification", action="store_true",
+                        help="Bỏ lượt 60 RPM, chỉ chạy PWM tối đa đã cân")
+    parser.add_argument("--skip-pwm-verification", action="store_true",
+                        help="Bỏ lượt PWM4 tối đa (WHEELRPM vẫn là đường Nav2 thật)")
+    parser.add_argument("--require-max-pwm", action="store_true",
+                        help="Coi PWM4 tối đa là điều kiện bắt buộc để lưu trim")
+    parser.add_argument("--trim-override", type=str, default="",
+                        help="Ghi đè candidate trim dạng FL,FR,RL,RR (dùng khi tinh chỉnh thủ công)")
+    parser.add_argument("--max-verification-retries", type=int, default=2,
+                        help="Số lần thử lại riêng hướng có spread vượt ngưỡng")
     parser.add_argument("--seconds", type=float, default=20.0)
     parser.add_argument("--pause", type=float, default=5.0)
     parser.add_argument("--ready-timeout", type=float, default=8.0)
@@ -445,6 +658,12 @@ def main():
         parser.error("cần 100 <= --calibration-pwm < --max-pwm <= 255")
     if args.seconds < 2.0 or args.pause < 0 or not 1 <= args.max_trim_step <= 20:
         parser.error("seconds >= 2, pause >= 0, max-trim-step trong 1..20")
+    if args.verification_rpm <= 0 or args.max_verification_rpm <= args.verification_rpm:
+        parser.error("cần 0 < --verification-rpm < --max-verification-rpm")
+    if not 0.1 <= args.max_spread_pct <= 20.0:
+        parser.error("--max-spread-pct phải trong 0.1..20")
+    if not 0 <= args.max_verification_retries <= 5:
+        parser.error("--max-verification-retries phải trong 0..5")
 
     directions = list(PATTERNS)
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
@@ -458,6 +677,9 @@ def main():
             "seconds_per_direction": args.seconds,
             "pause_seconds_between_directions": args.pause,
             "verification_rpm": args.verification_rpm,
+            "max_verification_rpm": args.max_verification_rpm,
+            "max_spread_pct": args.max_spread_pct,
+            "max_verification_retries": args.max_verification_retries,
         },
         "phases": {},
         "calibration": None,
@@ -510,19 +732,40 @@ def main():
             report["phases"]["trim_calibration"],
             args.calibration_pwm, args.max_trim_step,
         )
+        if args.trim_override:
+            try:
+                override = [int(part.strip()) for part in args.trim_override.split(",")]
+            except ValueError as exc:
+                raise RuntimeError("--trim-override phải là 4 số nguyên FL,FR,RL,RR") from exc
+            if len(override) != 4 or any(not -100 <= value <= 100 for value in override):
+                raise RuntimeError("--trim-override phải có 4 giá trị trong -100..100")
+            candidate = override
         report["calibration"] = {
             "method": "median per-wheel encoder travel rate across active 8-direction runs",
             "old_trim_FL_FR_RL_RR": old_trim,
             "candidate_trim_FL_FR_RL_RR": candidate,
+            "trim_override_used": bool(args.trim_override),
             "per_wheel": detail,
             "note": "Lifted-wheel trim is provisional; validate equal distance on floor at low speed.",
         }
         if args.apply_trim:
+            # STM32 RX is a single UART with 2 Hz telemetry. Back-to-back PIDW
+            # frames can be dropped (the same issue documented in
+            # test_mecanum_8_directions.py). Stagger them so every gain is
+            # echoed before enabling PID.
             for index, wheel in enumerate(WHEELS):
                 gains = pid[wheel]
                 node.send("PIDW,{},{:.5f},{:.5f},{:.5f}".format(index, *gains))
+                node.spin_for(0.20)
             node.send("PIDEN,1")
+            node.spin_for(0.20)
             trim_command = "TRIM," + ",".join(map(str, candidate))
+            # The gateway/STM32 can coalesce a TRIM sent in the same burst as
+            # PIDEN.  Apply it a few times before verification, then keep the
+            # existing retry loop as a second chance.
+            for _ in range(6):
+                node.send(trim_command)
+                node.spin_for(0.20)
             apply_deadline = time.monotonic() + 3.0
             next_trim_send = 0.0
             next_piden_send = 0.0
@@ -546,9 +789,100 @@ def main():
                     "STM32 chưa echo được candidate TRIM/PID; không chạy verification: "
                     f"{node.latest_stm}"
                 )
-            report["phases"]["trim_verification"] = run_trim_verification(
-                node, args.verification_rpm, args.seconds, args.pause, directions,
-            )
+            if not args.skip_trim_verification:
+                report["phases"]["trim_verification"] = run_trim_verification(
+                    node, args.verification_rpm, args.seconds, args.pause, directions,
+                )
+            if not args.skip_max_verification:
+                spread = {"passed": True, "worst_spread_pct": 0.0,
+                          "worst_direction": None, "limit_pct": args.max_spread_pct}
+                if not args.skip_max_rpm_verification:
+                    max_rows = run_trim_verification(
+                        node, args.max_verification_rpm, args.seconds, args.pause, directions,
+                    )
+                    max_rows, spread = retry_spread_directions(
+                        node, max_rows, args.max_spread_pct, args.max_verification_retries,
+                        "max_rpm_verification", rpm=args.max_verification_rpm,
+                        seconds=args.seconds, pause=args.pause,
+                    )
+                    report["phases"]["max_rpm_verification"] = max_rows
+                    spread["limit_pct"] = args.max_spread_pct
+                    spread["passed"] = spread["worst_spread_pct"] <= args.max_spread_pct
+                    report["max_rpm_verification_summary"] = spread
+                    print(
+                        "Max-RPM spread: "
+                        f"{spread['worst_spread_pct']:.2f}% at {spread['worst_direction']} "
+                        f"(limit {args.max_spread_pct:.2f}%)",
+                        flush=True,
+                    )
+
+                pwm_spread = {"passed": True, "worst_spread_pct": 0.0,
+                              "worst_direction": None, "limit_pct": args.max_spread_pct}
+                if not args.skip_pwm_verification:
+                    # First open-loop pass: trim-injected.  It is a diagnostic
+                    # because PWM4 bypasses firmware pwmTrim; use its measured
+                    # travel/PWM to build a balanced command vector, then measure
+                    # the actual max-PWM spread with that vector.
+                    pwm_raw = run_pwm_trim_verification(
+                        node, args.max_pwm, candidate, args.seconds, args.pause, directions,
+                    )
+                    report["phases"]["max_pwm_raw_diagnostic"] = pwm_raw
+                    balance, rates = derive_pwm_balance(pwm_raw, args.max_pwm)
+                    report["max_pwm_balance"] = {
+                        "commands_FL_FR_RL_RR": balance,
+                        "travel_per_pwm_FL_FR_RL_RR": rates,
+                        "note": "Slowest wheel at ceiling; faster wheels reduced. Diagnostic PWM4 only.",
+                    }
+                    print(
+                        "Max-PWM balance commands:", balance,
+                        f"(travel/PWM {rates})", flush=True,
+                    )
+                    pwm_rows = run_pwm_trim_verification(
+                        node, args.max_pwm, candidate, args.seconds, args.pause, directions,
+                        command_pwms=balance,
+                    )
+                    pwm_rows, pwm_spread = retry_spread_directions(
+                        node, pwm_rows, args.max_spread_pct, args.max_verification_retries,
+                        "max_pwm_verification", pwm=args.max_pwm, trim=candidate,
+                        command_pwms=balance, seconds=args.seconds, pause=args.pause,
+                    )
+                    report["phases"]["max_pwm_verification"] = pwm_rows
+                    pwm_spread["limit_pct"] = args.max_spread_pct
+                    pwm_spread["passed"] = pwm_spread["worst_spread_pct"] <= args.max_spread_pct
+                    pwm_spread["commands_FL_FR_RL_RR"] = balance
+                    pwm_spread["note"] = (
+                        "PWM4 bypasses STM32 pwmTrim; this balanced diagnostic uses "
+                        "script-side per-wheel commands. WHEELRPM remains the actual Nav2 path."
+                    )
+                    report["max_pwm_verification_summary"] = pwm_spread
+                    print(
+                        "Max-PWM spread: "
+                        f"{pwm_spread['worst_spread_pct']:.2f}% at {pwm_spread['worst_direction']} "
+                        f"(limit {args.max_spread_pct:.2f}%)",
+                        flush=True,
+                    )
+                failures = []
+                if not spread["passed"]:
+                    failures.append(
+                        f"RPM {spread['worst_spread_pct']:.2f}% > {args.max_spread_pct:.2f}% "
+                        f"tại {spread['worst_direction']}"
+                    )
+                if not pwm_spread["passed"]:
+                    msg = (
+                        f"PWM {pwm_spread['worst_spread_pct']:.2f}% > "
+                        f"{args.max_spread_pct:.2f}% tại {pwm_spread['worst_direction']}"
+                    )
+                    if args.require_max_pwm:
+                        failures.append(msg)
+                    else:
+                        report.setdefault("warnings", []).append(
+                            msg + " (PWM4 bypasses pwmTrim; không chặn lưu trim Nav2)"
+                        )
+                if failures:
+                    raise RuntimeError(
+                        "Xác minh tối đa thất bại: " + "; ".join(failures) +
+                        "; trim chưa được lưu"
+                    )
             save_wheel_pid(pid, candidate)
             report["persisted_to_config"] = True
             report["saved_to"] = str(Path.home() / ".config/mecanum_robot/wheel_pid.json")

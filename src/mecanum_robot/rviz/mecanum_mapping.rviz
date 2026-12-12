@@ -3,6 +3,9 @@ Panels:
     Name: Displays
   - Class: rviz_common/Views
     Name: Views
+  # Restored for the Waypoint button. Keep the rest of this config lightweight;
+  # set MECANUM_RVIZ_NO_NAV2_PANEL=1 to remove it if a specific WSLg driver
+  # proves unstable.
   - Class: nav2_rviz_plugins/Navigation 2
     Name: Navigation 2
 Visualization Manager:
@@ -44,10 +47,68 @@ Visualization Manager:
       Color Scheme: map
       Draw Behind: false
       Use Timestamp: false
-    - Class: rviz_default_plugins/PointCloud2
-      Name: Global Nav2 costmap
+    # ADR-023: controller chỉ phát MỘT lớp: display Map gốc (Color Scheme costmap) khi RViz có GPU,
+    # hoặc cloud PointCloud2 cùng bảng màu khi RViz vẽ bằng llvmpipe (shader Map không link được).
+    - Class: rviz_default_plugins/Map
+      Name: Global costmap (Nav2)
+      # llvmpipe cannot link the indexed Map shader; costmap_visualizer's
+      # MarkerArray mesh below is the single active renderer.
+      Enabled: false
+      Value: false
+      Topic:
+        Value: /global_costmap/costmap_visual
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+      Alpha: 0.7
+      Color Scheme: costmap
+      Draw Behind: false
+      Use Timestamp: false
+    - Class: rviz_default_plugins/Map
+      Name: Local costmap (Nav2)
+      Enabled: false
+      Value: false
+      Topic:
+        Value: /local_costmap/costmap_visual
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+      Alpha: 0.45
+      Color Scheme: costmap
+      Draw Behind: false
+      Use Timestamp: false
+    # ADR-023: costmap mịn bằng lưới tam giác tô màu (node costmap_visualizer) khi RViz chạy llvmpipe.
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Global costmap (lưới mịn)
       Enabled: true
       Value: true
+      Namespaces:
+        global_costmap: true
+      Topic:
+        Value: /global_costmap/visual_mesh
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Local costmap (lưới mịn)
+      Enabled: true
+      Value: true
+      Namespaces:
+        local_window: true
+        local_costmap: true
+      Topic:
+        Value: /local_costmap/visual_mesh
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Global Nav2 costmap (cloud, khi RViz vẽ bằng CPU)
+      Enabled: false
+      Value: false
       Topic:
         Value: /global_costmap/visual_cloud
         Reliability Policy: Reliable
@@ -55,18 +116,18 @@ Visualization Manager:
         History Policy: Keep Last
         Depth: 1
       Style: Flat Squares
-      Size (m): 0.055
+      Size (m): 0.025
       Size (Pixels): 2
-      Alpha: 0.76
+      Alpha: 0.8
       Color Transformer: RGB8
-      Decay Time: 0.3
+      Decay Time: 0
       Selectable: false
     - Class: rviz_default_plugins/PointCloud2
-      Name: Local Nav2 costmap
+      Name: Local Nav2 costmap (cloud, khi RViz vẽ bằng CPU)
       # Keep the dynamic local layer visible over the static global layer;
       # lower alpha lets the global inflation bands remain readable underneath.
-      Enabled: true
-      Value: true
+      Enabled: false
+      Value: false
       Topic:
         Value: /local_costmap/visual_cloud
         Reliability Policy: Reliable
@@ -74,12 +135,38 @@ Visualization Manager:
         History Policy: Keep Last
         Depth: 1
       Style: Flat Squares
-      Size (m): 0.055
+      Size (m): 0.025
       Size (Pixels): 2
-      Alpha: 0.42
+      Alpha: 0.45
       Color Transformer: RGB8
-      Decay Time: 0.3
+      Decay Time: 0
       Selectable: false
+    # ADR-048: vật cản MỚI (không có trong map) đã xác nhận bằng LiDAR + camera — ô đỏ.
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Vật cản mới (đối chiếu map)
+      Enabled: true
+      Value: true
+      Namespaces:
+        new_obstacles: true
+      Topic:
+        Value: /perception/new_obstacles_markers
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+    # ADR-029: vật cản chỉ camera 3D thấy (OctoMap chiếu 2D) — màu hổ phách trên bản đồ 2D.
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Vật cản 3D (camera)
+      Enabled: true
+      Value: true
+      Namespaces:
+        obstacles_3d: true
+      Topic:
+        Value: /map_3d/visual_mesh
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
     - Class: rviz_default_plugins/RobotModel
       Name: Mecanum Robot
       Enabled: true
@@ -110,10 +197,21 @@ Visualization Manager:
           Value: true
         imu_link:
           Value: true
+        camera_link:
+          Value: true
         rear_left_wheel_link:
           Value: true
         rear_right_wheel_link:
           Value: true
+        # ADR-022: trục quang học (z ra trước, y xuống) chỉ dùng nội bộ — ẩn để camera hiện trục giống RViz 3D.
+        base_link:
+          Value: true
+        chassis_link:
+          Value: true
+        laser:
+          Value: true
+        camera_optical_frame:
+          Value: false
       Marker Scale: 0.16
       Show Axes: true
       Show Arrows: false
@@ -122,8 +220,7 @@ Visualization Manager:
       Show Names: false
     - Class: rviz_default_plugins/LaserScan
       Name: LiDAR scan (current)
-      # Rainbow intensity coloring gives the live returns the multicolor look
-      # from the reference while the occupancy wall cells stay black below.
+      # 2026-11-20: tia quét MỘT màu đỏ trên nền map xám (giống ảnh mẫu người dùng) — bỏ tô cầu vồng theo cường độ.
       Enabled: true
       Value: true
       Topic:
@@ -135,25 +232,39 @@ Visualization Manager:
       # MessageFilter needs room for transforms that arrive after the scan over DDS.
       Queue Size: 50
       Style: Points
-      Size: 0.01
+      Size: 0.03
       Size Units: Meters
-      Color Transformer: Intensity
+      Color Transformer: FlatColor
       Alpha: 1
-      Color: 255; 255; 255
+      Color: 230; 40; 40
       Autocompute Intensity Bounds: true
       Min Intensity: 0
       Max Intensity: 0
       Min Color: 0; 0; 0
       Max Color: 255; 255; 255
-      Use rainbow: true
+      Use rainbow: false
       Invert Rainbow: false
       # Pi targets 7 Hz scans and the tunnel can add a short packet gap.
       # Retain recent returns long enough to prevent apparent scan blinking.
       Decay Time: 0.75
+    # ADR-026: nền map trơn một màu (node costmap_visualizer, khi RViz chạy llvmpipe) thay lưới caro CUBE_LIST.
     - Class: rviz_default_plugins/MarkerArray
-      Name: SLAM Map (occupancy)
+      Name: Map (nền trơn)
       Enabled: true
       Value: true
+      Namespaces:
+        map: true
+      Topic:
+        Value: /map/visual_mesh
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: SLAM Map (occupancy)
+      # Redundant with Map (nền trơn); keeping both doubles the scene work.
+      Enabled: false
+      Value: false
       Topic:
         Value: /map/visual_markers
         Reliability Policy: Reliable
@@ -162,8 +273,9 @@ Visualization Manager:
         Depth: 1
     - Class: nav2_rviz_plugins/ParticleCloud
       Name: AMCL particles
-      Enabled: true
-      Value: true
+      # Debug-only on llvmpipe: many arrows consume CPU without helping driving.
+      Enabled: false
+      Value: false
       Topic:
         Value: /particle_cloud
         Reliability Policy: Best Effort
@@ -175,9 +287,9 @@ Visualization Manager:
       Alpha: 0.8
       Decay Time: 0.25
     - Class: rviz_default_plugins/Path
-      Name: EKF odometry trail (/odom)
-      Enabled: true
-      Value: true
+      Name: EKF odometry trail (/robot/odom_path)
+      Enabled: false
+      Value: false
       Topic:
         Value: /robot/odom_path
         Reliability Policy: Reliable
@@ -188,38 +300,77 @@ Visualization Manager:
       Line Width: 0.025
       Color: 0; 220; 255
       Alpha: 0.95
+    - Class: rviz_default_plugins/Odometry
+      Name: Odometry (/odom)
+      Enabled: false
+      Value: true
+      Topic:
+        Value: /odom
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Keep: 1
+      Shape:
+        Value: Arrow
+        Color: 0; 220; 255
+        Alpha: 0.9
+      Shaft Length: 0.08
+      Shaft Radius: 0.008
+      Head Length: 0.03
+      Head Radius: 0.015
+      Covariance:
+        Value: false
+      Position Tolerance: 0.05
+      Angle Tolerance: 0.1
     - Class: rviz_default_plugins/Path
-      Name: Nav2 Global Plan (/plan)
+      Name: Nav2 Global Plan (/plan, z-lifted visual)
+      # This was the long green line in front of the robot. Keep the display
+      # definition for debugging, but leave it off by default.
+      Enabled: false
+      Value: false
+      Topic:
+        Value: /plan_visual
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      # ADR-094: relay z-lift từ /plan thật; màu/kiểu giữ nguyên.
+      Line Style: Lines
+      Line Width: 0.055
+      Color: 0; 220; 80
+      Alpha: 1
+    - Class: rviz_default_plugins/Path
+      Name: Local plan (MPPI /transformed_global_plan, z-lifted visual)
       Enabled: true
       Value: true
       Topic:
-        Value: /plan
+        Value: /transformed_global_plan_visual
         Reliability Policy: Reliable
         Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 1
       Line Style: Lines
       Line Width: 0.045
-      Color: 0; 255; 40
-      Alpha: 1
-    - Class: rviz_default_plugins/Path
-      Name: Nav2 Local Trajectory (/local_plan)
-      Enabled: true
-      Value: true
+      Color: 255; 170; 0
+      Alpha: 0.95
+    - Class: rviz_default_plugins/MarkerArray
+      Name: MPPI trajectories (/trajectories)
+      Enabled: false
+      Value: false
+      Namespaces:
+        Candidate Trajectories: false
+        Optimal Trajectory: true
       Topic:
-        Value: /local_plan
+        Value: /trajectories
         Reliability Policy: Reliable
         Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 1
-      Line Style: Lines
-      Line Width: 0.035
-      Color: 255; 170; 0
-      Alpha: 0.95
     - Class: rviz_default_plugins/Path
       Name: SLAM corrected trail (/pose)
-      Enabled: true
-      Value: true
+      Enabled: false
+      Value: false
       Topic:
         Value: /robot/path
         Reliability Policy: Reliable
@@ -261,9 +412,11 @@ Visualization Manager:
     - Class: rviz_default_plugins/SetInitialPose
       Topic:
         Value: /initialpose
+    # ADR-031: KHÔNG dùng /goal_pose — bt_navigator Humble tự nghe /goal_pose VÀ dashboard cũng gửi goal ⇒ 2 goal/lần bấm.
+    # Topic riêng ⇒ chỉ dashboard (ros_bridge) gửi goal: một chủ, có nhãn, route_status đồng bộ.
     - Class: rviz_default_plugins/SetGoal
       Topic:
-        Value: /goal_pose
+        Value: /robot/rviz_goal_pose
     - Class: nav2_rviz_plugins/GoalTool
   Views:
     Current:

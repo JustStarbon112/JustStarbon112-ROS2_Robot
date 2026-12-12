@@ -24,6 +24,11 @@ never comes back.  The fix must be surgical:
   the sole rotation source), so RViz shows the robot spinning/drifting.  A
   filter restarted during the outage has no previous stamp, so the first sample
   after recovery simply initialises it;
+* at startup, if ``/imu/data`` has never produced a sample, **skip** that
+  immediate restart (ADR-077).  There is no stale ``dt`` to protect and the
+  filter may simply still be waiting for its first DDS sample; restarting it
+  only delays the first IMU message.  The post-recovery check below still
+  forces a restart if the local topic stays silent once the link is back;
 * after recovery, still look at the **local** ``/imu/data`` output and restart
   the filter once more only if it is not producing data.  EKF and RViz consume
   local topics, so they recover on their own and are left alone;
@@ -94,7 +99,7 @@ class TunnelWatchdog(Node):
         self.create_timer(self.probe_period, self.tick)
         self.get_logger().info(
             "Tunnel watchdog: ICMP probe; xác nhận outage qua 4 lần lỗi liên "
-            "tiếp, chỉ restart imu_filter khi cần."
+            "tiếp, chỉ restart imu_filter khi đã có mẫu /imu/data (ADR-077)."
         )
 
     def on_imu(self, _msg) -> None:
@@ -129,15 +134,24 @@ class TunnelWatchdog(Node):
         if self.confirmed_up and self.fail_count >= self.down_failures:
             self.confirmed_up = False
             self.down_since = now
-            self.get_logger().warning(
-                "Tunnel mất kết nối; reset imu_filter ngay (không đụng RViz/EKF)."
-            )
-            # Restart BEFORE the link comes back.  A filter that lives across the
-            # gap integrates one huge dt on the first sample after recovery and
-            # throws the yaw by up to 180 deg; a fresh filter just initialises.
-            self.restarted_this_outage = self.restart_imu_filter(
-                "tunnel vừa mất; reset trước khi dữ liệu ùa về"
-            )
+            if self.last_imu is None:
+                # ADR-077: no /imu/data sample yet ⇒ no stale dt to protect.
+                # Restarting here only delays the first sample at startup; the
+                # post-recovery check still handles a genuinely stuck filter.
+                self.get_logger().warning(
+                    "Tunnel mất kết nối; chưa có mẫu /imu/data — không restart imu_filter lúc startup."
+                )
+                self.restarted_this_outage = False
+            else:
+                self.get_logger().warning(
+                    "Tunnel mất kết nối; reset imu_filter ngay (không đụng RViz/EKF)."
+                )
+                # Restart BEFORE the link comes back.  A filter that lives across the
+                # gap integrates one huge dt on the first sample after recovery and
+                # throws the yaw by up to 180 deg; a fresh filter just initialises.
+                self.restarted_this_outage = self.restart_imu_filter(
+                    "tunnel vừa mất; reset trước khi dữ liệu ùa về"
+                )
         elif not self.confirmed_up and self.ok_count >= self.up_successes:
             self.confirmed_up = True
             outage = now - self.down_since

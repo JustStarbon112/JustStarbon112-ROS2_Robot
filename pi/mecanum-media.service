@@ -5,7 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/ustreamer --device=/dev/video0 --format=MJPEG --resolution=640x480 --desired-fps=10 --encoder=NOOP --persistent --host=0.0.0.0 --port=8080
+# ADR-028: ảnh vào YOLO/depth rõ hơn. Camera icon-Q20 tự nạp saturation 475 / sharpness 180 lúc cấp nguồn (màu gắt, làm nét
+# khuếch đại nhiễu). Đo A/B 2026-11-17: saturation 256 + sharpness 96 ⇒ nhiễu −15 %, JPEG −18 %, màu tự nhiên (gần ảnh COCO).
+# ustreamer đặt lại các giá trị này mỗi lần mở thiết bị (kể cả cắm lại USB). Chống nhấp nháy đèn 50 Hz: ustreamer không có cờ.
+ExecStartPre=-/usr/bin/v4l2-ctl -d /dev/video0 --set-ctrl=power_line_frequency=1
+ExecStart=/usr/bin/ustreamer --device=/dev/video0 --format=MJPEG --resolution=640x480 --desired-fps=6 --encoder=NOOP --persistent --host=0.0.0.0 --port=8080 --saturation=256 --sharpness=96
 Restart=always
 RestartSec=3
 Nice=5

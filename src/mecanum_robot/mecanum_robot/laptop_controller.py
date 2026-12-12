@@ -20,6 +20,7 @@ from collections import deque
 from pathlib import Path as FilePath
 from typing import Dict, Optional
 
+import numpy as np
 import rclpy
 from geometry_msgs.msg import Point, PoseStamped, PoseWithCovarianceStamped, Twist
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
@@ -34,7 +35,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from .config import VehicleConfig
-from .costmap_palette import costmap_cost_rgb
+from .costmap_palette import costmap_cloud_payload, costmap_cost_rgb, costmap_render_mode
 from .encoder_store import (
     DEFAULT_ENCODER_CPR,
     delete_encoder_cpr,
@@ -44,12 +45,28 @@ from .encoder_store import (
     validate_encoder_cpr,
 )
 from .control_logic import (
+    MANUAL_ENVELOPE_MODES,
+    TWIST_STREAM_MODES,
+    mcu_mode_for,
+    normalize_control_mode,
+    nav_command_is_noise,
+    ScanLatencyGate,
     nav_low_speed_boost_factor,
+    nav_speed_percent,
+    link_speed_factor,
+    LINK_EVENT_WINDOW_S,
+    manual_speed_capped_twist,
+    MANUAL_BREAKAWAY_PWM_FLOOR,
     LINK_FRESH_TIMEOUT_S,
     MANUAL_PWM_MIN,
     MANUAL_PWM_MAX,
+    PWM_MIN,
+    clamp_pwm,
+    pwm_fraction,
+    pwm_speed_mps,
     align_scan_to_robot_frame,
     apply_open_loop_floor_deadband,
+    slam_teleop_smooth_factor,
     direction_is_blocked,
     filter_laser_scan,
     KalmanRangeFilter,
@@ -61,6 +78,7 @@ from .control_logic import (
 )
 from .drive_correction import HeadingHold, WheelTrimLearner
 from .encoder_timing import encoder_sample_interval
+from .imu_fusion import deskew_scan_ranges
 from .kinematics import (
     angle_pwm_to_twist,
     body_to_wheel_rpm,
@@ -93,6 +111,20 @@ from .wheel_trim_store import (
 )
 
 
+
+# ADR-047: khung encoder ESP32 về theo cụm qua Wi-Fi; depth 1 làm controller bỏ khung (18 Hz tới ⇒ /odom_raw 13.7 Hz).
+ENCODER_SUB_QOS = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=10, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.VOLATILE)
+
+# ADR-050: lái tay + PID mà encoder ESP32 không về quá ngưỡng này ⇒ giữ lệnh 0 (Wi-Fi nghẽn).
+ENCODER_STALL_HOLD_S = 0.30
+
+# ADR-084 (opt-in): bắt đầu giảm twist trước ngưỡng dừng cứng để không nhảy 100 % → 0.
+# Vẫn dừng hẳn tại ENCODER_STALL_HOLD_S; không kéo dài thời gian chạy mù.
+SLAM_TELEOP_SMOOTH_START_S = 0.15
+SLAM_TELEOP_SMOOTH_TOPIC = "/robot/slam_teleop_smoothing"
+
+
 class LaptopController(Node):
     SENSOR_NAMES = ("front", "left", "right", "rear")
     # The ultrasonic stations have no TF frame of their own any more (their
@@ -101,7 +133,17 @@ class LaptopController(Node):
     SENSOR_FRAMES = ("base_link", "base_link", "base_link", "base_link")
 
     def __init__(self):
-        super().__init__("robot_controller")
+        # ADR-012 + đo 2026-11-21: với Discovery Server, node rclpy có parameter
+        # services (mặc định) KHÔNG khớp publisher Pi (0 mẫu/6 s). Controller
+        # tiêu thụ trực tiếp /robot/bridge/*, /robot/hardware/status và scan
+        # từ Pi ⇒ phải tắt service. Các parameter vẫn đọc được từ launch override.
+        super().__init__("robot_controller", start_parameter_services=False)
+        # Node này có ~25 subscription; nếu tạo ngay sau init thì Discovery
+        # Server chưa kịp đăng ký participant ⇒ mất endpoint (đo 0 mẫu/6 s với
+        # 3 subscription khi không pre-spin, 88 mẫu khi có).
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self, timeout_sec=0.05)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         for name, default in (
@@ -146,11 +188,21 @@ class LaptopController(Node):
         self.declare_parameter("imu_gyro_yaw_variance_floor", 0.0004)
         self.declare_parameter("encoder_yaw_rate_variance", 0.0016)
         self.declare_parameter("scan_speckle_distance_m", 0.30)
+        # ADR-150: scans held back by the tunnel must not be restamped as fresh.
+        self.declare_parameter("scan_max_extra_latency_s", 0.35)
+        self.declare_parameter("scan_latency_window_s", 30.0)
         self.declare_parameter("scan_kalman_enabled", True)
         self.declare_parameter("scan_kalman_process_variance", 0.02)
         self.declare_parameter("scan_kalman_measurement_variance", 0.01)
         self.declare_parameter("scan_kalman_innovation_gate_m", 0.30)
         self.declare_parameter("scan_kalman_reset_after_s", 0.5)
+        # ADR-058: bù chuyển động từng tia bằng gyro Z + body twist trước khi
+        # SLAM/AMCL/Nav2 dùng /scan/local. Mặc định TẮT (luật 4 AGENTS.md).
+        self.declare_parameter("scan_deskew_enabled", False)
+        self.declare_parameter("scan_deskew_max_imu_age_s", 0.15)
+        self.declare_parameter("scan_deskew_max_yaw_span_rad", 0.35)
+        self.declare_parameter("scan_deskew_max_translation_m", 0.15)
+        self.declare_parameter("scan_deskew_min_valid_ratio", 0.85)
         # Nav2 must not keep driving from an old obstacle map when scans stop
         # arriving over the tunnel. Keep jitter margin, then stop on stale data.
         self.declare_parameter("nav_scan_timeout_s", 0.75)
@@ -158,9 +210,17 @@ class LaptopController(Node):
         self.declare_parameter("nav_max_lateral_speed_mps", 0.18)
         self.declare_parameter("nav_max_rotation_radps", 1.1)
         self.declare_parameter("nav_speed_scale", 1.0)
+        # ADR-041/076: YOLO (/scene.person_near) thấy người gần ⇒ Nav2 tối đa nav_person_speed_pct %. Mặc định TẮT (luật 4);
+        # run_robot.sh bật qua MECANUM_NAV_PERSON_SLOW=1 khi chạy nhận diện vật thể.
+        # ADR-076: hold 3.5 s (control_logic.NAV_PERSON_HOLD_S) tránh chatter 40 % ↔ 100 % khi /scene chạy 2 Hz lúc AI busy.
+        self.declare_parameter("nav_person_slowdown", os.environ.get("MECANUM_NAV_PERSON_SLOW", "0") == "1")
+        self.declare_parameter("nav_person_speed_pct", 40.0)
         # Lowest wheel speed the motors track smoothly with the integral PID
         # (ADR-016). Smaller Nav2 commands are lifted to it; 0 disables.
         self.declare_parameter("nav_min_wheel_rpm", 16.0)
+        # ADR-146: deadzone chỉ cho nhiễu thật; lệnh tiếp cận đích nhỏ được nâng lên sàn RPM.
+        self.declare_parameter("nav_tiny_cmd_xy_mps", 0.008)
+        self.declare_parameter("nav_tiny_cmd_wz_radps", 0.03)
         self.declare_parameter("nav_pwm_limit", 200)
         self.declare_parameter("manual_pwm_limit", MANUAL_PWM_MIN)
         self.declare_parameter("heading_hold_kp", 1.2)
@@ -175,6 +235,8 @@ class LaptopController(Node):
         # Encoder-driven PWM trim learning (slow per-wheel feed-forward
         # bias).  See drive_correction.WheelTrimLearner.
         self.declare_parameter("auto_wheel_trim", True)
+        # ADR-084: opt-in, mặc định TẮT. Dashboard publishes Bool lên topic cùng tên.
+        self.declare_parameter("slam_teleop_smoothing", os.environ.get("MECANUM_SLAM_TELEOP_SMOOTH", "0") == "1")
         vehicle_values = {
             key: float(self.get_parameter(key).value)
             for key in (
@@ -183,6 +245,13 @@ class LaptopController(Node):
                 "max_motor_rpm",
             )
         }
+        # ADR-044: tab "Thông số xe" lưu ~/.config/mecanum_robot/vehicle.yaml — có file thì đè robot.yaml.
+        from . import vehicle_store
+        if vehicle_store.store_path().is_file():
+            stored = vehicle_store.load()
+            for key in vehicle_values:
+                vehicle_values[key] = float(stored.get(key, vehicle_values[key]))
+            self.get_logger().info(f"Thông số xe từ {vehicle_store.store_path()} (tab Thông số xe)")
         parameter_cpr = tuple(
             float(self.get_parameter(f"encoder_cpr_{wheel}").value)
             for wheel in ("fl", "fr", "rl", "rr")
@@ -251,7 +320,8 @@ class LaptopController(Node):
         self.pending_tf_scans = deque(maxlen=1)
         # EKF gets a yaw stream held at the last encoder-confirmed heading
         # during ESP32 outages; the unmodified IMU remains for other logic.
-        self.imu_ekf_pub = self.create_publisher(Imu, "/imu/ekf", SENSOR_QOS)
+        from .imu_timestamp_sync import IMU_QOS     # ADR-047: không mất mẫu IMU khi executor bận
+        self.imu_ekf_pub = self.create_publisher(Imu, "/imu/ekf", IMU_QOS)
         # One persistent CUBE_LIST marker per occupancy class replaces its
         # previous snapshot on every map update. PointCloud2 with a nonzero
         # decay time briefly rendered multiple complete map snapshots at once,
@@ -265,10 +335,43 @@ class LaptopController(Node):
         self.local_costmap_cloud_pub = self.create_publisher(
             PointCloud2, "/local_costmap/visual_cloud", MAP_VISUAL_QOS
         )
+        # ADR-023: RViz vẽ costmap bằng display Map gốc (Color Scheme "costmap") từ bản relay
+        # nguyên vẹn này; controller không xử lý từng ô nữa. Cloud cũ chỉ còn là dự phòng
+        # (param costmap_cloud_enabled) cho máy mà shader Map không chạy.
+        self.global_costmap_grid_pub = self.create_publisher(
+            OccupancyGrid, "/global_costmap/costmap_visual", MAP_VISUAL_QOS
+        )
+        self.local_costmap_grid_pub = self.create_publisher(
+            OccupancyGrid, "/local_costmap/costmap_visual", MAP_VISUAL_QOS
+        )
+        # auto: cloud khi RViz vẽ bằng llvmpipe (display Map lỗi shader), Map gốc khi có GPU — cùng điều kiện
+        # với graphics.stable_graphics_env() mà RViz dùng. Ép tay: costmap_render:=cloud|grid.
+        self.declare_parameter("costmap_render", "auto")
+        self.declare_parameter("costmap_cloud_enabled", False)   # tên cũ, vẫn nhận
+        from .graphics import stable_graphics_env
+        self.costmap_render = costmap_render_mode(
+            str(self.get_parameter("costmap_render").value), bool(stable_graphics_env()),
+            bool(self.get_parameter("costmap_cloud_enabled").value))
+        self.costmap_cloud_enabled = self.costmap_render == "cloud"
+        self.get_logger().info({
+            "mesh": "Costmap RViz: lưới tam giác mịn (node costmap_visualizer, llvmpipe)",
+            "cloud": "Costmap RViz: cloud PointCloud2 (ép tay)",
+            "grid": "Costmap RViz: display Map gốc (GPU)",
+        }[self.costmap_render])
         self.nav2_speed_limit_pub = self.create_publisher(
             SpeedLimit, "/robot/nav2_speed_limit", COMMAND_QOS
         )
+        self.nav_person_slowdown = bool(self.get_parameter("nav_person_slowdown").value)
+        self.nav_person_speed_pct = float(self.get_parameter("nav_person_speed_pct").value)
+        # ADR-084: trạng thái opt-in; dashboard có thể đổi runtime qua Bool topic.
+        self.slam_teleop_smoothing = bool(self.get_parameter("slam_teleop_smoothing").value)
+        self.last_person_near = None            # monotonic lúc YOLO báo người gần gần nhất
+        self.nav_person_slowed = False
+        if self.nav_person_slowdown:
+            self.create_subscription(String, "/scene", self.on_scene_person, 1)
+            self.create_timer(0.5, self.refresh_person_slowdown)
         self.costmap_visualization_enabled = False
+        self._costmap_visibility_pending = False
         self.latest_global_costmap = None
         self.latest_local_costmap = None
         self.latest_global_costmap_cloud = None
@@ -291,7 +394,7 @@ class LaptopController(Node):
         # can lose a long burst over the Wi-Fi tunnel and falsely mark a
         # stationary encoder stream stale even though the Pi keeps publishing.
         self.esp_raw_subscription = self.create_subscription(
-            String, "/robot/bridge/esp32/rx", self.on_esp_raw, ENCODER_QOS
+            String, "/robot/bridge/esp32/rx", self.on_esp_raw, ENCODER_SUB_QOS
         )
         self.stm_raw_subscription = self.create_subscription(
             # BEST_EFFORT readers match both the current reliable Pi writer
@@ -322,7 +425,7 @@ class LaptopController(Node):
         # The Madgwick-filtered IMU (not the raw driver output) feeds the motion
         # validator: the same attitude the EKF trusts is used to decide whether
         # a reported wheel twist is a real chassis motion or just spinning wheels.
-        self.create_subscription(Imu, "/imu/data", self.on_imu, SENSOR_QOS)
+        self.create_subscription(Imu, "/imu/data", self.on_imu, IMU_QOS)
         # Nav2's velocity smoother feeds Collision Monitor first. Only the
         # monitor's filtered output is allowed to reach the wheel controller.
         self.create_subscription(Twist, "/cmd_vel_safe", self.on_cmd_vel, COMMAND_QOS)
@@ -341,30 +444,47 @@ class LaptopController(Node):
         self.create_subscription(
             Twist, "/cmd_vel_mit", self.on_mit_cmd_vel, COMMAND_QOS
         )
+        # ADR-030: local AI assistant (mode NL). Accepted only while mode == NL;
+        # same safety envelope as MANUAL. The red STOP button ends it.
+        self.last_nl_reject_log = 0.0
+        self.create_subscription(
+            Twist, "/cmd_vel_nl", self.on_nl_cmd_vel, COMMAND_QOS
+        )
         self.mit_enabled = False
         self.create_subscription(
             Bool, "/robot/mit/enabled", self.on_mit_enabled, COMMAND_QOS
         )
+        # ADR-084: opt-in mượt tay cầm khi SLAM; mặc định false, dashboard đổi runtime.
+        self.create_subscription(
+            Bool, SLAM_TELEOP_SMOOTH_TOPIC, self.on_slam_teleop_smoothing, COMMAND_QOS
+        )
         self.nav_speed_scale = max(
             0.30, min(1.0, float(self.get_parameter("nav_speed_scale").value))
         )
-        self.nav_pwm_limit = max(
-            120, min(255, int(self.get_parameter("nav_pwm_limit").value))
+        self.nav_pwm_limit = max(       # ADR-039: thanh Nav2 riêng 100–200
+            PWM_MIN, min(MANUAL_PWM_MAX, int(self.get_parameter("nav_pwm_limit").value))
         )
         self.manual_pwm_limit = max(
-            MANUAL_PWM_MIN, min(255, int(self.get_parameter("manual_pwm_limit").value))
+            MANUAL_PWM_MIN, min(MANUAL_PWM_MAX, int(self.get_parameter("manual_pwm_limit").value))
+        )
+        self.nav_tiny_cmd_xy_mps = max(
+            0.0, float(self.get_parameter("nav_tiny_cmd_xy_mps").value)
+        )
+        self.nav_tiny_cmd_wz_radps = max(
+            0.0, float(self.get_parameter("nav_tiny_cmd_wz_radps").value)
         )
         self.nav_min_wheel_rpm = max(
             0.0, float(self.get_parameter("nav_min_wheel_rpm").value)
         )
+        caps = self.nav_speed_caps()
         self.nav_max_xy_speed_mps = max(
-            0.01, min(0.25, float(self.get_parameter("nav_max_xy_speed_mps").value))
+            0.01, min(caps[0], float(self.get_parameter("nav_max_xy_speed_mps").value) * caps[3])
         )
         self.nav_max_lateral_speed_mps = max(
-            0.01, min(0.18, float(self.get_parameter("nav_max_lateral_speed_mps").value))
+            0.01, min(caps[1], float(self.get_parameter("nav_max_lateral_speed_mps").value) * caps[3])
         )
         self.nav_max_rotation_radps = max(
-            0.05, min(1.10, float(self.get_parameter("nav_max_rotation_radps").value))
+            0.05, min(caps[2], float(self.get_parameter("nav_max_rotation_radps").value) * caps[3])
         )
         self.create_subscription(
             Float32, "/robot/nav_speed_scale", self.on_nav_speed_scale, COMMAND_QOS
@@ -425,6 +545,11 @@ class LaptopController(Node):
         self.scan_speckle_distance_m = float(
             self.get_parameter("scan_speckle_distance_m").value
         )
+        self.scan_latency_gate = ScanLatencyGate(
+            float(self.get_parameter("scan_max_extra_latency_s").value),
+            float(self.get_parameter("scan_latency_window_s").value),
+        )
+        self.late_scans_dropped = 0
         self.scan_kalman_enabled = bool(
             self.get_parameter("scan_kalman_enabled").value
         )
@@ -434,6 +559,26 @@ class LaptopController(Node):
             innovation_gate_m=float(self.get_parameter("scan_kalman_innovation_gate_m").value),
             reset_after_s=float(self.get_parameter("scan_kalman_reset_after_s").value),
         )
+        self.scan_deskew_enabled = bool(self.get_parameter("scan_deskew_enabled").value)
+        self.scan_deskew_max_imu_age_s = float(
+            self.get_parameter("scan_deskew_max_imu_age_s").value
+        )
+        self.scan_deskew_max_yaw_span_rad = float(
+            self.get_parameter("scan_deskew_max_yaw_span_rad").value
+        )
+        self.scan_deskew_max_translation_m = float(
+            self.get_parameter("scan_deskew_max_translation_m").value
+        )
+        self.scan_deskew_min_valid_ratio = float(
+            self.get_parameter("scan_deskew_min_valid_ratio").value
+        )
+        self.scan_deskew_status = {
+            "applied": False,
+            "reason": "disabled" if not self.scan_deskew_enabled else "waiting",
+            "yaw_span_rad": 0.0,
+            "translation_span_m": 0.0,
+            "valid_ratio": 1.0,
+        }
         try:
             configured_encoder_polarity = validate_motor_polarity(
                 self.get_parameter("encoder_polarity").value
@@ -544,10 +689,12 @@ class LaptopController(Node):
         self.last_stm32_connected: Optional[bool] = None
         self.lidar_cm = (None, None, None, None)
         self.last_scan_time = 0.0
+        self.node_start_time = time.monotonic()
         self.last_nav_scan_time = 0.0
         self.last_scan_rematch = 0.0
         self.last_scan_tf_warning = 0.0
         self.scan_input_logged = False
+        self.nav_scan_logged = False
         self.empty_map_logged = False
         self.map_render_logged = False
         self.nav_scan_timeout_s = max(
@@ -796,7 +943,7 @@ class LaptopController(Node):
 
     def command_wheel_rpm(
         self, vx: float, vy: float, wz: float, mode: str,
-        *, output_pwm_limit: Optional[int] = None,
+        *, output_pwm_limit: Optional[int] = None, pwm_floor: Optional[int] = None,
     ) -> list:
         """Run Mecanum inverse kinematics on the laptop and command each wheel."""
         rpm = body_to_wheel_rpm(
@@ -827,9 +974,10 @@ class LaptopController(Node):
         if output_pwm_limit is None:
             self.send_stm(f"WHEELRPM,{mode.upper()},{values}")
         else:
-            is_manual_drive = self.mode in ("MANUAL", "MIT")
-            pwm_floor = MANUAL_PWM_MIN if is_manual_drive else 120
-            pwm_limit = max(pwm_floor, min(255, int(output_pwm_limit)))
+            is_manual_drive = self.mode in MANUAL_ENVELOPE_MODES
+            # ADR-039: sàn 100 cho mọi chế độ (cả Nav2, trước 140 tự do / 120 Nav2), trần ≤ 200 (trần thật của firmware).
+            pwm_floor = MANUAL_PWM_MIN if pwm_floor is None else int(pwm_floor)
+            pwm_limit = max(pwm_floor, min(MANUAL_PWM_MAX, int(output_pwm_limit)))
             # Keep the original WHEELRPM prefix and four wheel fields so
             # older firmware still executes the motion; current firmware
             # applies the optional active-wheel PWM floor and ceiling.
@@ -972,6 +1120,7 @@ class LaptopController(Node):
             )
         elif (
             local_scan_age <= 1.0
+            and now - self.node_start_time > 5.0
             and (
                 not self.last_nav_scan_time
                 or now - self.last_nav_scan_time > 2.0
@@ -1003,7 +1152,7 @@ class LaptopController(Node):
             if board == "esp32":
                 self.destroy_subscription(self.esp_raw_subscription)
                 self.esp_raw_subscription = self.create_subscription(
-                    String, "/robot/bridge/esp32/rx", self.on_esp_raw, ENCODER_QOS
+                    String, "/robot/bridge/esp32/rx", self.on_esp_raw, ENCODER_SUB_QOS
                 )
             else:
                 self.destroy_subscription(self.stm_raw_subscription)
@@ -1028,6 +1177,20 @@ class LaptopController(Node):
         )
         now = time.monotonic()
         self.last_scan_time = now
+        # ADR-150: safety sectors above use every raw scan; only SLAM/AMCL/Nav2
+        # (/scan/local) skip scans that sat in the tunnel. Skipped scans do not
+        # refresh last_nav_scan_time, so a sustained backlog trips the existing
+        # "/scan/local stale" Nav2 stop instead of driving on old geometry.
+        original_stamp_s = float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
+        if self.scan_latency_gate.is_late(time.time(), original_stamp_s):
+            self.late_scans_dropped += 1
+            self.note_link_event(now)
+            self.get_logger().warning(
+                f"Bỏ scan trễ {self.scan_latency_gate.last_extra_s:.2f} s so với bình thường "
+                f"(tunnel nghẽn; tổng {self.late_scans_dropped}) — không đưa vào SLAM/AMCL/Nav2.",
+                throttle_duration_sec=2.0,
+            )
+            return
         # ROS LaserScan.header.stamp denotes acquisition of the first ray.
         # The C1 sweep arrives after its last ray, so using the most recent
         # odometry timestamp directly places the entire scan too late while
@@ -1079,6 +1242,77 @@ class LaptopController(Node):
             msg.range_max,
             speckle_distance_m=self.scan_speckle_distance_m,
         )
+        # ADR-058: khi robot quay/chạy, mỗi tia được chụp ở một tư thế khác
+        # nhau. Bù bằng gyro Z + body twist trước khi SLAM/AMCL/Nav2 thấy scan.
+        # Safety sectors ở trên vẫn dùng range thô, nên fusion không đổi
+        # watchdog/stop distance. Mọi lỗi đều fallback về scan gốc.
+        if self.scan_deskew_enabled:
+            moving = bool(self.motion.moving) or abs(self.imu_gyro_z) > 0.08 or math.hypot(
+                self.body_vx, self.body_vy
+            ) > 0.02
+            if not moving:
+                self.scan_deskew_status = {
+                    "applied": False,
+                    "reason": "stationary",
+                    "yaw_span_rad": 0.0,
+                    "translation_span_m": 0.0,
+                    "valid_ratio": 1.0,
+                }
+            else:
+                imu_age = (
+                    time.monotonic() - self.last_imu_time
+                    if getattr(self, "last_imu_time", 0.0)
+                    else float("inf")
+                )
+                try:
+                    if imu_age > self.scan_deskew_max_imu_age_s:
+                        self.scan_deskew_status = {
+                            "applied": False,
+                            "reason": "imu_stale",
+                            "yaw_span_rad": 0.0,
+                            "translation_span_m": 0.0,
+                            "valid_ratio": 1.0,
+                            "imu_age_s": round(imu_age, 3),
+                        }
+                    else:
+                        ranges, meta = deskew_scan_ranges(
+                            msg.ranges,
+                            msg.angle_min,
+                            msg.angle_increment,
+                            msg.time_increment,
+                            self.imu_gyro_z,
+                            self.body_vx,
+                            self.body_vy,
+                            msg.range_min,
+                            msg.range_max,
+                        )
+                        meta["imu_age_s"] = round(imu_age, 3)
+                        if (
+                            meta.get("applied")
+                            and float(meta.get("valid_ratio", 0.0)) >= self.scan_deskew_min_valid_ratio
+                            and float(meta.get("yaw_span_rad", 0.0)) <= self.scan_deskew_max_yaw_span_rad
+                            and float(meta.get("translation_span_m", 0.0))
+                            <= self.scan_deskew_max_translation_m
+                        ):
+                            msg.ranges = np.asarray(ranges, dtype=np.float64).tolist()
+                            self.scan_deskew_status = meta
+                        else:
+                            if meta.get("applied"):
+                                meta["applied"] = False
+                                meta["reason"] = "limits_exceeded"
+                            self.scan_deskew_status = meta
+                except Exception as exc:  # noqa: BLE001 — fusion không được làm chết controller
+                    self.scan_deskew_status = {
+                        "applied": False,
+                        "reason": f"error:{type(exc).__name__}",
+                        "yaw_span_rad": 0.0,
+                        "translation_span_m": 0.0,
+                        "valid_ratio": 1.0,
+                    }
+                    self.get_logger().warning(
+                        f"Deskew scan lỗi, dùng scan gốc: {exc}",
+                        throttle_duration_sec=5.0,
+                    )
         # Temporal per-ray smoothing is valid while stationary. During motion,
         # each ray index observes a different place and blending frames smears
         # obstacle edges behind their real position.
@@ -1133,6 +1367,12 @@ class LaptopController(Node):
         also be transformed into map after SLAM/AMCL establishes map->odom.
         """
         self.local_scan_pub.publish(msg)
+        if not self.nav_scan_logged:
+            self.nav_scan_logged = True
+            self.get_logger().info(
+                "Đã phát /scan/local: TF odom→laser hợp lệ tại timestamp scan; "
+                "local costmap/collision monitor có thể dùng dữ liệu."
+            )
         visual_msg = copy.deepcopy(msg)
         # RViz uses this copy only for rendering. The navigation scan above
         # keeps the acquisition/start-of-sweep stamp required by SLAM and
@@ -1204,7 +1444,12 @@ class LaptopController(Node):
             1.0 - 2.0 * (origin_q.y * origin_q.y + origin_q.z * origin_q.z),
         )
         cos_origin, sin_origin = math.cos(origin_yaw), math.sin(origin_yaw)
-        known_count = sum(1 for value in msg.data if value >= 0)
+        render_mesh = getattr(self, "costmap_render", "") == "mesh"
+        if render_mesh and self.map_render_logged:
+            # ADR-045: map SLAM tới 1–4 Hz; chế độ mesh (costmap_visualizer vẽ) và đã log xong ⇒ không đụng tới từng ô
+            # (vòng Python trên 1M ô từng chặn executor điều khiển ~20–80 ms mỗi lần).
+            return
+        known_count = int(np.count_nonzero(np.frombuffer(msg.data, dtype=np.int8) >= 0))
         if known_count == 0 and not self.empty_map_logged:
             self.get_logger().warning(
                 f"SLAM published an empty occupancy grid ({width}x{height}); "
@@ -1217,6 +1462,9 @@ class LaptopController(Node):
                 f"known_cells={known_count}"
             )
             self.map_render_logged = True
+        if getattr(self, "costmap_render", "") == "mesh":
+            # ADR-026: node costmap_visualizer vẽ nền map trơn (/map/visual_mesh); không dựng CUBE_LIST ở node điều khiển.
+            return
         # CUBE_LIST uses one batched RViz object per class. Reusing the same
         # namespace/id replaces the prior complete map rather than retaining
         # old snapshots as separate point clouds. Bound rendering work for
@@ -1266,46 +1514,68 @@ class LaptopController(Node):
         self.last_global_costmap_receipt = time.monotonic()
         if self.costmap_visualization_enabled:
             self._publish_costmap_cloud(msg, self.global_costmap_cloud_pub)
+            if self._costmap_visibility_pending:
+                self._costmap_visibility_pending = False
+                self._publish_costmap_visibility_status(True, ready=True)
 
     def on_local_costmap(self, msg: OccupancyGrid) -> None:
         self.latest_local_costmap = msg
         self.last_local_costmap_receipt = time.monotonic()
         if self.costmap_visualization_enabled:
             self._publish_costmap_cloud(msg, self.local_costmap_cloud_pub)
+            if self._costmap_visibility_pending:
+                self._costmap_visibility_pending = False
+                self._publish_costmap_visibility_status(True, ready=True)
 
     def on_costmap_visibility(self, msg: String) -> None:
         visible = msg.data.strip().lower() == "show"
+        now = time.monotonic()
+        global_fresh = (
+            self.latest_global_costmap is not None
+            and now - self.last_global_costmap_receipt < 2.5
+        )
+        local_fresh = (
+            self.latest_local_costmap is not None
+            and now - self.last_local_costmap_receipt < 2.5
+        )
+        ready = global_fresh or local_fresh
         if visible == self.costmap_visualization_enabled:
-            self._publish_costmap_visibility_status(visible)
+            self._publish_costmap_visibility_status(visible, ready=ready)
             return
         self.costmap_visualization_enabled = visible
         if visible:
             # Visibility is a display setting, not a promise that Nav2 is
             # publishing costmaps. A stopped Nav2 stack should not leave the
             # dashboard waiting for a costmap that cannot arrive.
-            now = time.monotonic()
-            if (
-                self.latest_global_costmap is not None
-                and now - self.last_global_costmap_receipt < 2.5
-            ):
+            self._costmap_visibility_pending = not ready
+            if global_fresh:
                 self._publish_costmap_cloud(
                     self.latest_global_costmap, self.global_costmap_cloud_pub
                 )
             else:
                 self.latest_global_costmap = None
                 self._publish_empty_costmap_cloud(self.global_costmap_cloud_pub)
-            if (
-                self.latest_local_costmap is not None
-                and now - self.last_local_costmap_receipt < 2.5
-            ):
+            if local_fresh:
                 self._publish_costmap_cloud(
                     self.latest_local_costmap, self.local_costmap_cloud_pub
                 )
             else:
                 self.latest_local_costmap = None
                 self._publish_empty_costmap_cloud(self.local_costmap_cloud_pub)
-            self.get_logger().info("Đã bật cloud costmap hiển thị trong RViz hiện tại.")
+            if not ready:
+                self.get_logger().warning(
+                    "Đã bật yêu cầu hiển thị costmap nhưng Nav2 chưa publish "
+                    "/global_costmap/costmap hoặc /local_costmap/costmap; "
+                    "kiểm tra lifecycle /controller_server và /planner_server."
+                )
+            else:
+                self.get_logger().info({
+                    "mesh": "Đã bật costmap trong RViz (node costmap_visualizer vẽ texture/lưới).",
+                    "cloud": "Đã bật cloud costmap hiển thị trong RViz hiện tại.",
+                    "grid": "Đã bật costmap trong RViz (display Map gốc).",
+                }.get(self.costmap_render, "Đã bật costmap trong RViz."))
         else:
+            self._costmap_visibility_pending = False
             self._publish_empty_costmap_cloud(self.global_costmap_cloud_pub)
             self._publish_empty_costmap_cloud(self.local_costmap_cloud_pub)
             # Do not retain an old Nav2 snapshot: a later SLAM session must
@@ -1319,14 +1589,37 @@ class LaptopController(Node):
             self.get_logger().info(
                 "Đã ẩn cloud costmap khỏi RViz; costmap Nav2 vẫn chạy bình thường."
             )
-        self._publish_costmap_visibility_status(visible)
+        self._publish_costmap_visibility_status(visible, ready=ready)
 
-    def _publish_costmap_visibility_status(self, visible: bool) -> None:
+    def _publish_costmap_visibility_status(self, visible: bool, ready: bool = True) -> None:
         status = String()
-        status.data = "show" if visible else "hide"
+        if visible and not ready:
+            status.data = "show_pending"
+        else:
+            status.data = "show" if visible else "hide"
         self.costmap_visibility_status_pub.publish(status)
 
+    # Đánh dấu "đã relay lưới, không có cloud" cho heartbeat (ADR-023).
+    _GRID_ONLY = object()
+
+    def _grid_publisher_for(self, cloud_publisher):
+        return (self.global_costmap_grid_pub if cloud_publisher is self.global_costmap_cloud_pub
+                else self.local_costmap_grid_pub)
+
+    def _publish_empty_costmap_grid(self, cloud_publisher) -> None:
+        """Lưới 1×1 giá trị 0 (trong suốt với Color Scheme costmap) để xoá lớp costmap trong RViz."""
+        grid = OccupancyGrid()
+        grid.header.frame_id = "map"
+        grid.header.stamp = self.get_clock().now().to_msg()
+        grid.info.resolution = 0.05
+        grid.info.width = 1
+        grid.info.height = 1
+        grid.info.origin.orientation.w = 1.0
+        grid.data = [0]
+        self._grid_publisher_for(cloud_publisher).publish(grid)
+
     def _publish_empty_costmap_cloud(self, publisher) -> None:
+        self._publish_empty_costmap_grid(publisher)
         cloud = PointCloud2()
         cloud.header.frame_id = "map"
         cloud.header.stamp = self.get_clock().now().to_msg()
@@ -1344,35 +1637,31 @@ class LaptopController(Node):
         publisher.publish(cloud)
 
     def _publish_costmap_cloud(self, msg: OccupancyGrid, publisher) -> None:
-        """Render a bounded-resolution view of non-free costmap cells in RViz.
+        """Relay costmap cho display Map của RViz; cloud (dự phòng) chỉ khi costmap_cloud_enabled.
 
-        This cloud is visualization-only: navigation continues to use Nav2's
-        full-resolution costmap. Sampling prevents RViz PointCloud2 rendering
-        from competing with AMCL and the controller on the laptop.
+        Visualization-only: Nav2 vẫn dùng costmap gốc. ADR-023: cloud dựng bằng numpy, đủ độ phân
+        giải (trước: lặp Python + lấy mẫu thưa ⇒ lốm đốm, tốn CPU của node điều khiển).
         """
         width, height = int(msg.info.width), int(msg.info.height)
         if width <= 0 or height <= 0 or len(msg.data) != width * height:
             return
-        sample_step = max(1, math.ceil(math.sqrt((width * height) / 25000.0)))
+        now = time.monotonic()
+        if not self.costmap_cloud_enabled:
+            # Chỉ MỘT loại lớp vẽ: grid cho display Map gốc (GPU); mesh do node costmap_visualizer vẽ.
+            if self.costmap_render == "grid":
+                self._grid_publisher_for(publisher).publish(msg)
+            if publisher is self.global_costmap_cloud_pub:
+                self.latest_global_costmap_cloud = self._GRID_ONLY
+                self.last_global_costmap_cloud_publish = now
+            else:
+                self.latest_local_costmap_cloud = self._GRID_ONLY
+                self.last_local_costmap_cloud_publish = now
+            return
         resolution = float(msg.info.resolution)
         origin = msg.info.origin.position
         q = msg.info.origin.orientation
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-        cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
-        payload = bytearray()
-        for row in range(0, height, sample_step):
-            row_offset = row * width
-            local_y = (row + 0.5 * sample_step) * resolution
-            for column in range(0, width, sample_step):
-                value = int(msg.data[row_offset + column])
-                if value <= 0:
-                    continue
-                local_x = (column + 0.5 * sample_step) * resolution
-                x = origin.x + cos_yaw * local_x - sin_yaw * local_y
-                y = origin.y + sin_yaw * local_x + cos_yaw * local_y
-                cost_8bit = round(value * 255.0 / 100.0)
-                red, green, blue = costmap_cost_rgb(cost_8bit)
-                payload.extend(struct.pack("<fffI", x, y, 0.015, (red << 16) | (green << 8) | blue))
+        payload = costmap_cloud_payload(msg.data, width, height, resolution, origin.x, origin.y, yaw)
         cloud = PointCloud2()
         cloud.header.frame_id = msg.header.frame_id or "map"
         cloud.header.stamp = self.get_clock().now().to_msg()
@@ -1432,6 +1721,8 @@ class LaptopController(Node):
                 setattr(self, receipt_attr, 0.0)
                 setattr(self, last_attr, now)
                 continue
+            if cloud is self._GRID_ONLY:
+                continue  # display Map giữ lưới transient-local, không cần heartbeat
             if publisher.get_subscription_count() == 0:
                 continue
             if now - getattr(self, last_attr) < 0.20:
@@ -1809,6 +2100,7 @@ class LaptopController(Node):
             self.body_vx = self.body_vy = self.body_wz = 0.0
             self.motion_validator.reset()
             self.encoder_stale_active = True
+            self.note_link_event(now)
             self.get_logger().warning(
                 "ESP32 encoder telemetry stale; publishing zero wheel odometry and holding IMU yaw."
             )
@@ -1883,9 +2175,9 @@ class LaptopController(Node):
         return round(self.auto_min_pwm + (self.auto_pwm - self.auto_min_pwm) * ratio)
 
     def set_auto_motion(self, angle: float, pwm: int, reason: str) -> None:
-        requested = max(0, min(255, int(pwm)))
+        requested = clamp_pwm(pwm)
         self.auto_angle = angle
-        self.auto_output_pwm = 0 if requested == 0 else max(100, requested)
+        self.auto_output_pwm = requested
         self.auto_reason = reason
         command = ("move", round(float(angle) % 360.0, 1), self.auto_output_pwm)
         now = time.monotonic()
@@ -1901,11 +2193,11 @@ class LaptopController(Node):
 
     def set_auto_rotation(self, direction: float, pwm: int, reason: str) -> None:
         """Rotate in place after reversing away from a dead end."""
-        requested = max(100, min(255, int(pwm)))
+        requested = clamp_pwm(max(PWM_MIN, int(pwm)))
         maximum_wz = self.vehicle.max_wheel_speed_mps / max(
             1e-6, (self.vehicle.wheelbase_m + self.vehicle.track_width_m) / 2.0
         )
-        angular = (1.0 if direction >= 0 else -1.0) * maximum_wz * requested / 255.0
+        angular = (1.0 if direction >= 0 else -1.0) * maximum_wz * pwm_fraction(requested)
         self.auto_angle = 0.0
         self.auto_output_pwm = requested
         self.auto_reason = reason
@@ -2155,6 +2447,18 @@ class LaptopController(Node):
     def on_dashboard_cmd_vel(self, msg: Twist) -> None:
         self._accept_manual_source(msg, "dashboard")
 
+    def on_nl_cmd_vel(self, msg: Twist) -> None:
+        """AI assistant twist (ADR-030): only in mode NL, through the MANUAL safety path."""
+        if self.mode != "NL":
+            now = time.monotonic()
+            if now - self.last_nl_reject_log >= 2.0:
+                self.get_logger().warning(
+                    f"AI (NL) command rejected: controller mode is {self.mode}, not NL."
+                )
+                self.last_nl_reject_log = now
+            return
+        self._apply_twist_command(msg, is_nav=False)
+
     def on_mit_cmd_vel(self, msg: Twist) -> None:
         """Accept MIT App Inventor commands only while MIT owns the base."""
         if self.mode != "MIT" or not self.mit_enabled:
@@ -2171,33 +2475,14 @@ class LaptopController(Node):
         )
         if not all(math.isfinite(value) for value in values):
             return
-        # Match the dashboard/gamepad manual PWM envelope at the final safety
-        # gate, including for hand-crafted HTTP requests.
-        speed_limit = self.vehicle.max_wheel_speed_mps * (MANUAL_PWM_MAX / 255.0)
+        # ADR-039: thanh kéo PWM tự do của dashboard (100–200) là trần tốc độ cho cả MIT app — điện thoại chỉ giảm thêm,
+        # không vượt. Áp ở cổng an toàn cuối, kể cả với yêu cầu HTTP tự chế.
+        speed_limit = pwm_speed_mps(self.manual_pwm_limit, self.vehicle.max_wheel_speed_mps)
         linear_speed = math.hypot(msg.linear.x, msg.linear.y)
-        # Recover the phone's PWM request for translation and pure rotation.
-        # For rotation, wheel-edge speed is |wz| times the mecanum half-span;
-        # ignoring it would pin every rotation-only command to the minimum
-        # PWM cap even when the MIT speed slider is higher.
         half_span = max(
             1e-6, (self.vehicle.wheelbase_m + self.vehicle.track_width_m) / 2.0
         )
-        requested_wheel_speed = max(linear_speed, abs(msg.angular.z) * half_span)
-        mit_pwm_cap = max(
-            MANUAL_PWM_MIN,
-            min(
-                MANUAL_PWM_MAX,
-                int(round(
-                    requested_wheel_speed / max(self.vehicle.max_wheel_speed_mps, 1e-6)
-                    * 255.0
-                )),
-            ),
-        )
-        # The phone's two rotation buttons mirror the gamepad's L1+trigger
-        # in-place turn: use the same configured manual motor ceiling. The
-        # phone PWM slider still controls translational commands as before.
-        if linear_speed <= 1e-6 and abs(msg.angular.z) > 1e-6:
-            mit_pwm_cap = min(mit_pwm_cap, self.manual_pwm_limit)
+        mit_pwm_cap = self.manual_pwm_limit
         scale = min(1.0, speed_limit / max(linear_speed, 1e-9))
         limited = Twist()
         limited.linear.x = msg.linear.x * scale
@@ -2286,6 +2571,7 @@ class LaptopController(Node):
             stm_age = now - self.last_stm_time if self.last_stm_time else float("inf")
             telemetry = self.stm_telemetry
             effective_nav_pwm_limit = None
+            nav_closed_loop = self.nav_closed_loop_ready(now)
             try:
                 reported_cap = int(telemetry.get("nav_pwm_limit", 0))
                 reported_pwm_hz = int(telemetry.get("pwm_hz", 0))
@@ -2306,6 +2592,16 @@ class LaptopController(Node):
                 )
                 if nav_pwm_ready:
                     effective_nav_pwm_limit = reported_cap
+                if nav_closed_loop:
+                    # ADR-049: PID + encoder tươi ⇒ WHEELRPM KHÔNG kèm trần: firmware đã nạp kẹp trần NAV ở 200 (≈ 45 rpm, đo 2026-11-20)
+                    # ⇒ Nav2 đòi 60 rpm chỉ được 45, PID bão hoà ⇒ chậm + giật. Không trần: 60 rpm đạt, ±2.6 rpm. Tốc độ vẫn bị chặn bởi
+                    # RPM đích (firmware kẹp maxMotorRPM) + SpeedLimit thanh Nav2 + collision monitor + watchdog/ESP32 dừng khẩn.
+                    nav_pwm_ready = (
+                        stm_age <= 0.8
+                        and telemetry.get("fw") == "GATEWAY_V3_NAVPWM120_20K_ARMED"
+                        and int(telemetry.get("link_ok", 0)) == 1
+                        and int(telemetry.get("safety_stop", 1)) == 0
+                    )
             except (TypeError, ValueError, OverflowError):
                 nav_pwm_ready = False
             if not nav_pwm_ready:
@@ -2314,7 +2610,7 @@ class LaptopController(Node):
                 # cadence; motion starts only after fresh matching telemetry.
                 self.command_wheel_rpm(
                     0.0, 0.0, 0.0, "MANUAL",
-                    output_pwm_limit=self.nav_pwm_limit,
+                    output_pwm_limit=None if nav_closed_loop else self.nav_pwm_limit,
                 )
                 self.send_esp("MOTION_HINT,0,0,0")
                 self.last_command_time = now
@@ -2386,10 +2682,14 @@ class LaptopController(Node):
                 and abs(safe_mag - raw_mag) > max(0.015, 0.05 * raw_mag)
             )
             if not collision_limited and raw_is_fresh:
-                # Tiny yaw corrections around junctions are often smoother or
-                # planner noise. Amplifying them to the motor breakaway PWM
-                # turns that noise into an in-place spin.
-                if xy_speed <= 0.02 and abs(requested_wz) < 0.12:
+                # Pure noise is still zeroed so it is not amplified to the motor
+                # breakaway speed. ADR-146: the old 0.02 m/s / 0.12 rad/s zone
+                # also ate MPPI's final approach (0.016 m/s) and the robot
+                # stalled 8-16 cm from every goal.
+                if nav_command_is_noise(
+                    xy_speed, requested_wz,
+                    self.nav_tiny_cmd_xy_mps, self.nav_tiny_cmd_wz_radps,
+                ):
                     vx = 0.0
                     vy = 0.0
                     requested_wz = 0.0
@@ -2429,12 +2729,55 @@ class LaptopController(Node):
             and now - self.last_esp_time <= 0.25
         )
         pwm_limit = (
-            effective_nav_pwm_limit if is_nav else output_pwm_limit
+            (None if nav_closed_loop else effective_nav_pwm_limit) if is_nav else output_pwm_limit
         )
-        if not is_nav and pwm_limit is None and self.mode == "MANUAL":
+        pwm_floor = None
+        # ADR-084 (opt-in): giảm dần lệnh tay từ 0.15 s tới ngưỡng dừng ADR-050
+        # 0.30 s. Không nới ngưỡng dừng, không chạy mù thêm; chỉ tránh nhảy
+        # 100 % → 0 đột ngột khi encoder về theo cụm qua tunnel.
+        if (
+            not is_nav
+            and self.mode in ("MANUAL", "NL")
+            and getattr(self, "slam_teleop_smoothing", False)
+            and self.pid_enabled
+            and self.last_esp_time > 0.0
+        ):
+            smooth_age = now - self.last_esp_time
+            smooth_factor = slam_teleop_smooth_factor(
+                smooth_age, SLAM_TELEOP_SMOOTH_START_S, ENCODER_STALL_HOLD_S
+            )
+            if 0.0 < smooth_factor < 1.0:
+                vx *= smooth_factor
+                vy *= smooth_factor
+                wz *= smooth_factor
+                if now - getattr(self, "_last_smooth_log", 0.0) >= 1.0:
+                    self._last_smooth_log = now
+                    self.get_logger().warning(
+                        f"ADR-084: encoder trễ {smooth_age:.2f}s — giảm lệnh tay xuống "
+                        f"{smooth_factor:.0%} trước ngưỡng dừng {ENCODER_STALL_HOLD_S:.2f}s."
+                    )
+        if (not is_nav and self.mode in ("MANUAL", "NL") and self.pid_enabled and self.last_esp_time > 0.0
+                and now - self.last_esp_time > ENCODER_STALL_HOLD_S and any(abs(v) > 1e-6 for v in (vx, vy, wz))):
+            # ADR-050: Wi-Fi nghẽn (đo: encoder hở tới 0.32 s, scan 0.39 s) ⇒ không chạy mù: odometry/SLAM mất dữ liệu đúng lúc xe
+            # đang chạy ⇒ map nhòe/chồng. Giữ 0 tới khi encoder về lại (lệnh tiếp theo chạy tiếp).
+            if now - getattr(self, "_last_stall_log", 0.0) >= 2.0:
+                self._last_stall_log = now
+                self.get_logger().warning(
+                    f"Encoder ESP32 trễ {now - self.last_esp_time:.2f}s (Wi-Fi nghẽn) — tạm giữ lệnh lái tay = 0.")
+            vx = vy = wz = 0.0
+        if not is_nav and pwm_limit is None and self.mode in ("MANUAL", "NL"):
             pwm_limit = self.manual_pwm_limit
+            if closed_loop_fresh:
+                # ADR-046: thanh PWM là giới hạn TỐC ĐỘ bánh (100 ≈ 30 rpm … 200 ≈ 60 rpm); PID được dùng duty tới trần 200 với sàn
+                # khởi động 140. Trước đây thanh 100 ghim duty ±120 < ngưỡng khởi động ⇒ quay tại chỗ chỉ vài bánh chạy.
+                vx, vy, wz = manual_speed_capped_twist(
+                    vx, vy, wz, self.manual_pwm_limit, self.vehicle.wheelbase_m, self.vehicle.track_width_m,
+                    self.vehicle.wheel_radius_m, self.vehicle.max_motor_rpm)
+                # ADR-049: vòng kín ⇒ KHÔNG gửi trần: firmware đã nạp kẹp mọi trần ở 200 ⇒ 60 rpm chỉ được 42–45 rpm, bánh RL (ma sát lớn)
+                # chậm hơn 7 % ⇒ PID bão hoà không cân được ⇒ xe lệch khi đi ngang/chéo. Tốc độ vẫn giới hạn bằng RPM đích ở trên.
+                pwm_limit, pwm_floor = None, None
         wheel_rpm = self.command_wheel_rpm(
-            vx, vy, wz, "MANUAL", output_pwm_limit=pwm_limit
+            vx, vy, wz, "MANUAL", output_pwm_limit=pwm_limit, pwm_floor=pwm_floor
         )
         mit_rotation = (
             self.mode == "MIT"
@@ -2563,10 +2906,10 @@ class LaptopController(Node):
         speed = math.hypot(vx, vy)
         if speed > 1e-4:
             angle = (-math.degrees(math.atan2(vy, vx))) % 360.0
-            pwm = round(min(1.0, speed / self.vehicle.max_wheel_speed_mps) * 255.0)
+            pwm = clamp_pwm(min(1.0, speed / self.vehicle.max_wheel_speed_mps) * MANUAL_PWM_MAX)
         else:
             angle = 0.0
-            pwm = round(min(1.0, abs(requested_wz) / 2.0) * 255.0)
+            pwm = clamp_pwm(min(1.0, abs(requested_wz) / 2.0) * MANUAL_PWM_MAX)
         self.send_esp(f"MOTION_HINT,{angle:g},{pwm},{wz:g}")
         self.last_command_time = time.monotonic()
 
@@ -2586,8 +2929,12 @@ class LaptopController(Node):
             value = int(msg.data)
         except (TypeError, ValueError):
             return
-        self.nav_pwm_limit = max(120, min(255, value))
+        self.nav_pwm_limit = max(PWM_MIN, min(MANUAL_PWM_MAX, value))
         self.publish_nav2_speed_limit()
+
+    def nav_closed_loop_ready(self, now: float) -> bool:
+        """ADR-049: PID bánh bật + encoder ESP32 tươi (≤ 0.25 s) ⇒ Nav2 lái bằng RPM vòng kín, không trần duty."""
+        return bool(self.pid_enabled and self.last_esp_time > 0.0 and now - self.last_esp_time <= 0.25)
 
     def confirmed_nav_pwm_limit(self) -> Optional[int]:
         """Return the fresh, safe STM32 cap usable by Nav2, if it is armed."""
@@ -2615,7 +2962,17 @@ class LaptopController(Node):
             value = int(msg.data)
         except (TypeError, ValueError):
             return
-        self.manual_pwm_limit = max(MANUAL_PWM_MIN, min(255, value))
+        self.manual_pwm_limit = max(MANUAL_PWM_MIN, min(MANUAL_PWM_MAX, value))
+
+    def on_slam_teleop_smoothing(self, msg: Bool) -> None:
+        """ADR-084: dashboard bật/tắt làm mượt tay cầm mà không cần restart controller."""
+        enabled = bool(msg.data)
+        if enabled == self.slam_teleop_smoothing:
+            return
+        self.slam_teleop_smoothing = enabled
+        self.get_logger().info(
+            f"ADR-084: làm mượt tay cầm khi SLAM {'BẬT' if enabled else 'TẮT'}"
+        )
 
     def on_nav_raw_cmd(self, msg: Twist) -> None:
         """Remember the pre-safety-filter velocity for diagnosis only."""
@@ -2623,6 +2980,28 @@ class LaptopController(Node):
             float(msg.linear.x), float(msg.linear.y), float(msg.angular.z)
         )
         self.latest_nav_raw_cmd_time = time.monotonic()
+
+    def note_link_event(self, now: float) -> None:
+        """ADR-153: ghi một sự kiện link xấu (scan trễ bị bỏ / encoder stale)."""
+        events = getattr(self, "link_events", None)
+        if events is None:
+            events = self.link_events = []
+        events.append(now)
+        cutoff = now - LINK_EVENT_WINDOW_S
+        while events and events[0] < cutoff:
+            events.pop(0)
+
+    def current_link_speed_factor(self) -> float:
+        factor = link_speed_factor(getattr(self, "link_events", []), time.monotonic())
+        previous = getattr(self, "link_factor_logged", 1.0)
+        if factor != previous:
+            self.link_factor_logged = factor
+            if factor < 1.0:
+                self.get_logger().warning(
+                    f"Đường truyền Pi xấu (scan trễ/encoder stale) — giới hạn tốc độ Nav2 còn {factor * 100:.0f} % [ADR-153].")
+            else:
+                self.get_logger().info("Đường truyền Pi ổn định lại — trả tốc độ Nav2 100 % [ADR-153].")
+        return factor
 
     def publish_nav2_speed_limit(self) -> None:
         """Scale Nav2's velocity envelope against the firmware's calibrated cap.
@@ -2636,14 +3015,47 @@ class LaptopController(Node):
         """
         confirmed_cap = self.confirmed_nav_pwm_limit()
         firmware_full_scale = 200.0
-        effective_cap = confirmed_cap or min(float(self.nav_pwm_limit), firmware_full_scale)
+        # ADR-049: thanh "PWM tối đa Nav2" (100–200) = giới hạn TỐC ĐỘ (200 ⇒ 100 %); trần duty thật do PID/vòng kín (tới 255).
+        effective_cap = min(float(self.nav_pwm_limit), float(confirmed_cap or self.nav_pwm_limit), firmware_full_scale)
         ratio = min(1.0, max(0.0, effective_cap / firmware_full_scale))
         if self.nav2_speed_limit_pub.get_subscription_count() == 0:
             return
         message = SpeedLimit()
         message.percentage = True
-        message.speed_limit = 100.0 * ratio
+        last = getattr(self, "last_person_near", None)
+        age = None if last is None else time.monotonic() - last
+        link_factor = self.current_link_speed_factor()
+        message.speed_limit = nav_speed_percent(100.0 * ratio * link_factor, age,
+                                                getattr(self, "nav_person_slowdown", False),
+                                                getattr(self, "nav_person_speed_pct", 40.0))
         self.nav2_speed_limit_pub.publish(message)
+
+    def on_scene_person(self, msg: String) -> None:
+        """ADR-041: /scene của scene_perception — chỉ đọc cờ person_near (YOLO + LiDAR/depth)."""
+        try:
+            near = bool(json.loads(msg.data).get("person_near"))
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            return
+        if near:
+            self.last_person_near = time.monotonic()
+        self.refresh_person_slowdown()
+
+    def refresh_person_slowdown(self) -> None:
+        age = None if self.last_person_near is None else time.monotonic() - self.last_person_near
+        slowed = nav_speed_percent(100.0, age, self.nav_person_slowdown, self.nav_person_speed_pct) < 100.0
+        if slowed != self.nav_person_slowed:
+            self.nav_person_slowed = slowed
+            self.get_logger().info("Camera thấy người gần — Nav2 giảm còn "
+                                   f"{self.nav_person_speed_pct:.0f} %" if slowed else "Hết người gần — Nav2 trở lại tốc độ thường")
+            self.publish_nav2_speed_limit()
+
+    def nav_speed_caps(self) -> tuple:
+        """ADR-044: trần vận tốc Nav2 (tiến, ngang, quay, tỉ lệ) theo thông số xe — xe mặc định ⇒ 0.25 / 0.18 / 1.10 như cũ."""
+        from .config import VehicleConfig
+        base = VehicleConfig()
+        scale = self.vehicle.max_wheel_speed_mps / base.max_wheel_speed_mps
+        span = (self.vehicle.wheelbase_m + self.vehicle.track_width_m) / (base.wheelbase_m + base.track_width_m)
+        return 0.25 * scale, 0.18 * scale, 1.10 * scale / span, scale
 
     def on_nav_speed_limits(self, msg: Float32MultiArray) -> None:
         """Apply operator-configured Nav2 velocity caps from the dashboard."""
@@ -2654,9 +3066,10 @@ class LaptopController(Node):
         if not all(math.isfinite(value) and value > 0.0
                    for value in (diagonal, lateral, rotation)):
             return
-        self.nav_max_xy_speed_mps = min(0.25, diagonal)
-        self.nav_max_lateral_speed_mps = min(0.18, lateral)
-        self.nav_max_rotation_radps = min(1.10, rotation)
+        caps = self.nav_speed_caps()                      # ADR-044: trần theo thông số xe
+        self.nav_max_xy_speed_mps = min(caps[0], diagonal)
+        self.nav_max_lateral_speed_mps = min(caps[1], lateral)
+        self.nav_max_rotation_radps = min(caps[2], rotation)
         self.publish_nav2_speed_limit()
 
     def on_command(self, msg: String) -> None:
@@ -2670,7 +3083,7 @@ class LaptopController(Node):
         parts, head = command.split(","), command.split(",", 1)[0].upper()
         if head == "MODE":
             requested = parts[1].upper() if len(parts) > 1 else "STOP"
-            self.mode = requested if requested in ("AUTO", "MANUAL", "MIT", "NAV") else "STOP"
+            self.mode = normalize_control_mode(requested)
             self.manual_command_source = None
             self.manual_command_source_until = 0.0
             self.auto_state, self.auto_reason = "CRUISE", self.mode
@@ -2678,10 +3091,10 @@ class LaptopController(Node):
             self.heading_hold.release()
             self.motion_validator.reset()
             self.manual_loop_override = False
-            if self.mode in ("NAV", "MIT"):
-                # NAV and MIT are laptop-side owners using the MCU's MANUAL
+            if mcu_mode_for(self.mode) != self.mode:
+                # NAV, MIT and NL are laptop-side owners using the MCU's MANUAL
                 # wheel protocol; firmware must not arbitrate input sources.
-                command = "MODE,MANUAL"
+                command = f"MODE,{mcu_mode_for(self.mode)}"
         elif head == "STOP":
             self.mode, self.auto_output_pwm, self.auto_reason = "STOP", 0, "STOP"
             self.manual_command_source = None
@@ -2704,11 +3117,11 @@ class LaptopController(Node):
             if head == "PWM4" or (head == "WHEELRPM" and self.mode == "MANUAL"):
                 self.manual_loop_override = True
         elif head == "AUTO_PWM" and len(parts) > 1:
-            self.auto_pwm = max(100, min(255, int(float(parts[1]))))
+            self.auto_pwm = clamp_pwm(max(PWM_MIN, int(float(parts[1]))))
         elif head == "AUTO_MIN" and len(parts) > 1:
-            self.auto_min_pwm = max(100, min(255, int(float(parts[1]))))
+            self.auto_min_pwm = clamp_pwm(max(PWM_MIN, int(float(parts[1]))))
         elif head == "AUTO_REVERSE_PWM" and len(parts) > 1:
-            self.auto_reverse_pwm = max(100, min(255, int(float(parts[1]))))
+            self.auto_reverse_pwm = clamp_pwm(max(PWM_MIN, int(float(parts[1]))))
         elif head == "AUTO_REVERSE_TIME" and len(parts) > 1:
             self.auto_reverse_time_s = max(0.2, min(5.0, float(parts[1])))
         elif head == "PIDEN" and len(parts) > 1:
@@ -2822,7 +3235,7 @@ class LaptopController(Node):
             if self.mode != "MANUAL":
                 return
             self.manual_angle, self.manual_pwm = float(parts[1]), int(float(parts[2]))
-            pwm = max(0, min(255, self.manual_pwm))
+            pwm = clamp_pwm(self.manual_pwm)
             vx, vy = angle_pwm_to_twist(
                 self.manual_angle, pwm, self.vehicle.max_wheel_speed_mps
             )
@@ -2850,7 +3263,7 @@ class LaptopController(Node):
         if self.mode == "AUTO":
             self.autonomous_tick(now)
         elif (
-            self.mode in ("MANUAL", "MIT", "NAV")
+            self.mode in TWIST_STREAM_MODES
             and now - self.last_command_time > 0.6
             and not self.manual_loop_override
         ):
@@ -2876,7 +3289,7 @@ class LaptopController(Node):
         stm_pid = self.stm_telemetry.get("pid_enabled")
         stm_fresh = self.last_stm_time > 0.0 and now - self.last_stm_time <= 1.5
         command_fresh = now - self.last_command_time <= 0.6
-        active_mode = self.mode in ("MANUAL", "MIT", "NAV")
+        active_mode = self.mode in TWIST_STREAM_MODES
         active_command = any(abs(value) > 1e-4 for value in self.last_wheel_command[:3])
         try:
             pid_lost = stm_pid is not None and int(stm_pid) == 0
@@ -2893,7 +3306,7 @@ class LaptopController(Node):
             self.send_stm("PIDEN,1")
             limit = (
                 self.manual_pwm_limit
-                if self.mode in ("MANUAL", "MIT")
+                if self.mode in MANUAL_ENVELOPE_MODES
                 else self.nav_pwm_limit
             )
             vx, vy, wz, _ = self.last_wheel_command
@@ -3011,6 +3424,15 @@ class LaptopController(Node):
             "imu_publishers": self.count_publishers("/imu/data"),
             "imu_gyro_z_rad_s": round(self.imu_gyro_z, 5),
             "imu_dynamic_accel_mps2": round(self.last_imu_dynamic_accel, 4),
+            "scan_deskew_enabled": self.scan_deskew_enabled,
+            "scan_deskew_applied": bool(self.scan_deskew_status.get("applied")),
+            "scan_deskew_reason": self.scan_deskew_status.get("reason", ""),
+            "scan_deskew_yaw_span_rad": round(
+                float(self.scan_deskew_status.get("yaw_span_rad", 0.0)), 4
+            ),
+            "scan_deskew_valid_ratio": round(
+                float(self.scan_deskew_status.get("valid_ratio", 1.0)), 3
+            ),
             # Motion validator: distinguishes real travel from wheels spinning
             # in place, and reports when the encoder twist was gated.
             "motion_state": self.motion.state,

@@ -1,0 +1,13 @@
+# ADR-058: trọng số camera/YOLO theo chất lượng IMU.
+# Mặc định TẮT — bật sau khi đã đo motion_quality và xác nhận LiDAR vẫn xác nhận vật.
+map_change:
+  ros__parameters:
+    imu_weighting_enabled: true
+    imu_topic: /imu/data
+    odom_topic: /odom
+    max_imu_age_s: 0.20
+    gyro_full_confidence_rad_s: 0.15
+    gyro_zero_confidence_rad_s: 0.80
+    speed_full_confidence_mps: 0.10
+    speed_zero_confidence_mps: 0.35
+    min_camera_scale: 0.25

@@ -34,5 +34,5 @@ sudo systemctl --no-pager --full status mecanum-media.service
 cat <<'EOF'
 Camera endpoint: http://192.168.137.67:8080/stream
 Snapshot endpoint: http://192.168.137.67:8080/snapshot
-The service is separate from ROS/DDS and runs at 640x480, up to 10 FPS.
+The service is separate from ROS/DDS and runs at 640x480, up to 6 FPS (ADR-118).
 EOF

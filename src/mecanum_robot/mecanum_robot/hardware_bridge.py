@@ -191,6 +191,8 @@ class HardwareBridge(Node):
         # the same sign for a forward move, validated on 2026-10-06.
         self.declare_parameter("esp32_encdir", "-1,1,-1,1")
         self.declare_parameter("lidar_yaw_offset_deg", 180.0)
+        # ADR-153: deadman — không nhận lệnh/HB laptop quá ngưỡng ⇒ SAFETY,1.
+        self.declare_parameter("laptop_link_timeout_s", 0.45)
         self.lidar_yaw_offset = math.radians(float(self.get_parameter("lidar_yaw_offset_deg").value))
         legacy_baud = int(self.get_parameter("baud").value)
         esp_baud = int(self.get_parameter("esp32_baud").value)
@@ -239,12 +241,22 @@ class HardwareBridge(Node):
         self.stm_rx = self.create_publisher(String, "/robot/bridge/stm32/rx", HARDWARE_LINK_QOS)
         self.status_pub = self.create_publisher(String, "/robot/hardware/status", HARDWARE_LINK_QOS)
         self.create_subscription(String, "/robot/bridge/esp32/tx", lambda m: self.esp.write_line(m.data), COMMAND_QOS)
-        self.create_subscription(String, "/robot/bridge/stm32/tx", lambda m: self.stm.write_line(m.data), COMMAND_QOS)
+        # ADR-153: laptop gửi HB 10 Hz + WHEELRPM qua topic này; mốc thời gian dùng cho deadman.
+        self.laptop_link_timeout_s = max(0.2, float(self.get_parameter("laptop_link_timeout_s").value))
+        self.last_laptop_cmd_time = 0.0
+        self.laptop_link_lost = False
+        self.create_subscription(String, "/robot/bridge/stm32/tx", self.on_stm_tx, COMMAND_QOS)
         self.create_subscription(String, "/robot/bridge/pi/tx", self.on_pi_command, COMMAND_QOS)
-        self.create_subscription(LaserScan, "/scan", self.on_scan, SENSOR_QOS)
+        # ADR-118: safety must never depend on the filtered/decimated stream
+        # that the laptop receives.  /scan_full is the raw 360-ray Pi-local
+        # scan; scan_throttle only cleans the copy sent over the tunnel.
+        self.create_subscription(LaserScan, "/scan_full", self.on_scan, SENSOR_QOS)
         self.lock = threading.Lock()
         self.started = time.monotonic()
         self.last_silent_warn = 0.0
+        # Theo dõi STM32 reset/treo: áp lại TEL,500 + WATCHDOG khi telemetry dày (vừa reset) hoặc có lại sau im lặng.
+        from .stm32_health import Stm32Health
+        self.stm_health = Stm32Health()
         self.last_esp_probe = 0.0
         # Let the first boot/telemetry window elapse before a recovery is
         # eligible; a zero timestamp would look like an expired cooldown.
@@ -354,7 +366,15 @@ class HardwareBridge(Node):
                 self.last_esp_probe = now
             for line in self.stm.read_lines():
                 for frame in telemetry_frames(line):
+                    if '"src":"stm32"' in frame.replace(" ", ""):
+                        self.stm_health.frame(time.monotonic())
                     self.stm_rx.publish(String(data=frame))
+            reason = self.stm_health.should_reconfigure(time.monotonic()) if self.stm_initialized else ""
+            if reason:
+                # Chỉ cấu hình (không STOP/PIDEN) ⇒ không phá phiên đang chạy; telemetry dày làm STM32 mất byte WHEELRPM.
+                self.stm.write_line("WATCHDOG,1,300")
+                self.stm.write_line("TEL,500")
+                self.get_logger().warning(f"{reason} — đã đặt lại STM32: watchdog 300 ms, telemetry 2 Hz (TEL,500).")
             self.initialize_safe_defaults()
 
     def relay_safety_interlock(self, line: str) -> None:
@@ -433,9 +453,31 @@ class HardwareBridge(Node):
         self.last_scan_time = time.monotonic()
         self.apply_safety_interlock()
 
+    def on_stm_tx(self, msg: String) -> None:
+        self.last_laptop_cmd_time = time.monotonic()
+        self.stm.write_line(msg.data)
+        if self.laptop_link_lost:
+            # Lệnh mới đã tới: gỡ deadman ngay, không chờ khung ESP32/scan kế tiếp.
+            self.apply_safety_interlock()
+
+    def laptop_link_stale(self, now: float) -> bool:
+        """ADR-153: tunnel đứng ⇒ STM32 vẫn chạy lệnh bánh cuối (RPM4/SAFETY của Pi làm mới watchdog)."""
+        stale = now - self.last_laptop_cmd_time > self.laptop_link_timeout_s
+        if stale != self.laptop_link_lost:
+            self.laptop_link_lost = stale
+            if stale and self.last_laptop_cmd_time > 0.0:
+                self.get_logger().warning(
+                    f"Mất lệnh laptop {now - self.last_laptop_cmd_time:.2f}s (tunnel đứng) — SAFETY,1 dừng bánh [ADR-153].")
+            elif not stale:
+                self.get_logger().info("Lệnh laptop có lại — gỡ deadman [ADR-153].")
+        return stale
+
     def local_safety_stop(self, now: float) -> bool:
         data = self.last_esp_data
         if not data or now - self.last_esp_frame_time > 0.30:
+            return True
+        # ADR-153: kiểm tra TRƯỚC nhánh MANUAL — Nav2 cũng gửi WHEELRPM,MANUAL.
+        if self.laptop_link_stale(now):
             return True
         # Manual mode gives the operator full authority. The STM32 command
         # watchdog still stops the motors if the control link disappears.
@@ -537,6 +579,9 @@ class HardwareBridge(Node):
             "esp32_uart_age_s": None if not self.esp.last_rx else round(now - self.esp.last_rx, 3),
             "esp32_fw": self.esp.last_telemetry_fw or None,
             "stm32_age_s": None if not self.stm.last_rx else round(now - self.stm.last_rx, 3),
+            "stm32_silent_s": (None if self.stm_health.silent_s(now) is None
+                               else round(self.stm_health.silent_s(now), 2)),
+            "stm32_telemetry_hz": round(self.stm_health.rate_hz(now), 1),
             "esp32_error": self.esp.error,
             "stm32_error": self.stm.error,
         }
@@ -556,6 +601,13 @@ class HardwareBridge(Node):
             silent = (["ESP32 telemetry"] if esp_silent else [])
             if stm_silent:
                 silent.append("STM32")
+            stm_gap = self.stm_health.silent_s(now)
+            if self.stm.connected and stm_gap is not None and stm_gap > 3.0:
+                # STM32 đã từng gửi rồi im lặng (treo/brown-out) — trước đây không có cảnh báo nào.
+                self.get_logger().warning(
+                    f"STM32 im lặng {stm_gap:.0f} s (từng có telemetry) — bấm RESET STM32, kiểm tra nguồn/pin và dây TX/RX."
+                )
+                self.last_silent_warn = now
             if silent:
                 self.get_logger().warning(
                     "Cổng serial đã mở nhưng không nhận telemetry hợp lệ từ: "

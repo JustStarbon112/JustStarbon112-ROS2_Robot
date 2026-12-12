@@ -4,6 +4,13 @@
 > File này là tài liệu kỹ thuật sâu (Tier 2) — chỉ cập nhật khi thay đổi cơ chế an toàn,
 > PID, arbiter, watchdog hoặc TF tree. Trạng thái ngắn gọn nằm ở `docs/STATUS.md`.
 
+## Cây TF LiDAR/camera theo số đo thật — 2026-11-15 (ADR-018/019)
+
+- `laser_joint` z = 0.185 (giữa khe quét, đo 250 mm từ sàn; trước 0.1800506 CAD). Nắp C1 cao hơn frame 10 mm.
+- `camera_link` luôn có (tâm quang học, cha `base_link`): xyz 0.1766 0 0.140, rpy 0 0 0.14415, con
+  `camera_optical_frame`. Thân camera đen (`meshes/camera_cad.stl`). Tắt: `MECANUM_CAMERA_TF=0` hoặc `camera_tf:=false`.
+- Kiểm: `ros2 run tf2_ros tf2_echo laser camera_link` → [0.074, 0.000, −0.045].
+
 ## PID bánh và trim — 2026-11-14 (ADR-015)
 
 - `wheel_pid.json`: mọi bánh `kp=0.5, ki=2.0, kd=0`, trim `[0,0,0,0]` (cũ: kp 0.7, ki 0, trim −84/−74/−66/−84;
@@ -59,7 +66,8 @@
   Controller giữ gyro yaw rate ở 0 nếu encoder mất freshness và phát `/imu/ekf`.
   Pipeline hiện không dùng từ kế làm heading tuyệt đối; yaw dài hạn vẫn cần
   scan matching của SLAM hoặc AMCL.
-- EKF: `two_d_mode`, 20 Hz, nhận `vx/vy` và yaw rate từ encoder `/odom_raw`,
+- EKF: `two_d_mode`, 10 Hz (từ 2026-11-25 01:15; trước đó 20 Hz nhưng laptop bị
+  `Failed to meet update rate` 50–78 ms), nhận `vx/vy` và yaw rate từ encoder `/odom_raw`,
   đồng thời nhận gyro Z đã lọc từ `/imu/ekf`. Pose tích phân và gia tốc thô
   không được fuse. README cũ ghi yaw chỉ lấy từ IMU là không chính xác; đã sửa
   để khớp `ekf.yaml`.
@@ -210,9 +218,9 @@ thực. Camera Pi tắt mặc định trong `robot.launch.py` (`camera:=false`).
 | IMU | ICM-20948 `/imu/data_raw` → laptop `/imu/data_raw_local` → Madgwick `/imu/data` → controller `/imu/ekf` | Bản gốc giữ để chẩn đoán; bản local được đóng dấu theo giờ nhận trên laptop; EKF fuse gyro yaw rate, không có heading từ kế tuyệt đối |
 | Encoder/odom | ESP32 raw → `robot_controller` `/odom_raw` → EKF `/odom` | EKF là publisher `odom→base_footprint` |
 | Định vị | SLAM Toolbox **hoặc** AMCL phát `map→odom` | Không chạy đồng thời hai nguồn này |
-| Điều khiển | Nav2 `/cmd_vel_safe`, manual `/cmd_vel_teleop`, MIT App Inventor `/cmd_vel_mit` → `laptop_controller` | Topic riêng cho từng mode; controller là cổng duy nhất kiểm tra STOP/MANUAL/MIT/AUTO/NAV trước khi phát lệnh bánh |
+| Điều khiển | Nav2 `/cmd_vel_safe`, manual `/cmd_vel_teleop`, MIT App Inventor `/cmd_vel_mit`, trợ lý AI `/cmd_vel_nl` → `laptop_controller` | Topic riêng cho từng mode; controller là cổng duy nhất kiểm tra STOP/MANUAL/MIT/AUTO/NAV/NL trước khi phát lệnh bánh (NL = cổng an toàn MANUAL, ADR-030) |
 | Lệnh phần cứng | Controller `/robot/bridge/{esp32,stm32}/tx` | Đưa lệnh qua `/robot/command`; tránh publisher thứ hai trực tiếp vào TX |
-| Hiển thị map | `/map/visual_markers`, `/scan/visual` | MarkerArray thay snapshot occupancy cũ thay vì chồng cloud map; cloud costmap `/global_costmap/visual_cloud`, `/local_costmap/visual_cloud` chỉ để vẽ |
+| Hiển thị map | `/map/visual_markers`, `/scan/visual`, `/global_costmap/costmap_visual`, `/local_costmap/costmap_visual` | MarkerArray thay snapshot occupancy cũ; costmap: `costmap_render`/`MECANUM_COSTMAP_RENDER` = auto — llvmpipe ⇒ node `costmap_visualizer` vẽ global costmap bằng texture PNG trên quad `MESH_RESOURCE` (ADR-026), local chỉ vật cản mới, nền map trơn `/map/visual_mesh`; GPU ⇒ display Map gốc từ relay `/…/costmap_visual`; cloud `/…/visual_cloud` chỉ khi ép (ADR-023) |
 | Hạt AMCL | AMCL `/particle_cloud` | Cấu hình 2D mapping và Nav2 đều có lớp AMCL particles; cần AMCL thực sự publish và RViz dùng đúng profile/frame |
 
 Frames quan trọng: `map → odom → base_footprint → base_link`; sensor frame là
@@ -237,8 +245,9 @@ Không bật thêm một lớp cũ `/map/visual_cloud` đồng thời với mark
 sửa phần hiển thị; độ đúng vị trí robot vẫn cần kiểm tra live `/odom`, `/tf`,
 `/scan/local`, encoder và IMU trong phiên chạy thực tế.
 
-Costmap Nav2 hiển thị là lớp PointCloud2 riêng và controller phát heartbeat để
-RViz không nhấp nháy. Khi chuyển sang SLAM, dashboard gửi lệnh ẩn và controller
+Costmap Nav2 hiển thị bằng display Map gốc từ topic relay `/…/costmap_visual`
+(ADR-023; global costmap chỉ gồm static + inflation nên đứng yên). Cloud PointCloud2 cũ
+là lớp mặc định khi RViz vẽ bằng llvmpipe (`costmap_render:=auto`) và có heartbeat để RViz không nhấp nháy. Khi chuyển sang SLAM, dashboard gửi lệnh ẩn và controller
 phát snapshot rỗng để xóa lớp costmap cũ; nếu luồng costmap mất quá 2,5 giây,
 snapshot cũng tự hết hạn thay vì tiếp tục được heartbeat chồng lên map SLAM.
 Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 Hz.
@@ -247,28 +256,56 @@ Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 
 
 - **Dashboard:** `src/mecanum_robot/mecanum_robot/dashboard.py`; các tab điều khiển,
   camera, encoder, cấu hình xe, PID/cảm biến và SLAM/Nav2.
-- **LabVIEW telemetry:** Chỉ dashboard `app.py` phát goal Nav2. `import_socket_dual.py`
-  là adapter telemetry-only: ghi vị trí/tốc độ/trạng thái vào CSV và chuyển
-  sự kiện waypoint tới LabVIEW để bật đúng đèn. `labview_delivery_bridge` không
-  có ActionClient hay cổng nhận lệnh Nav2. Điểm lưu trên map giữ nhãn để sự kiện
-  `DONE` mang cùng nhãn sang VI. Cổng Windows `5002` nhận telemetry; Pi `5003`
-  chỉ chuyển tiếp; Windows `5000` chuyển sự kiện đến TCP client trong VI.
-  `docs/integrations/labview_pending/README.md` mô tả giao thức hiện hành.
+- **LabVIEW:** đã gỡ khỏi dự án (tab, ROS bridge, launch, entry point, Pi proxy,
+  tools và tài liệu tích hợp). Không còn kênh TCP/telemetry LabVIEW.
+- **Kiểm thử chuyển động:** tab trong dashboard dùng Nav2 `NavigateToPose`,
+  AMCL/map pose, `/odom`, `/scan/local` và các điểm đến của bản đồ chuẩn hóa.
+  Không dùng AI/YOLO/Qwen để tính số liệu; không xuất CSV.
 - **Đích Nav2 trong dashboard:** tab Bản đồ–Điều hướng giữ các ô nhập một goal,
   nút gửi đích/huỷ đích và đặt pose AMCL. Đã gỡ bảng “Tuyến nhiều điểm” cùng các
   nút lưu/nạp/chạy Navigate Through Poses theo yêu cầu; chuẩn hóa bản đồ trong app
-  và đặt goal đơn lẻ là quy trình hiện dùng. Nav2 Route Tool riêng vẫn dùng để
-  chuẩn hóa occupancy map và chỉnh route graph nếu cần.
-- **Nav2 Route Tool:** chọn map lưu trong `~/maps`, chuẩn hóa occupancy trinary,
-  đơn giản hóa biên occupied ở độ phân giải cao và vẽ route graph/điểm. Bộ chuẩn hóa
-  hiện không xóa đốm occupied rời rạc; map nhiễu từ SLAM cần được xử lý ở scan/pose
-  hoặc biên tập map có kiểm soát. Khi lưu
-  SLAM, dashboard giữ map gốc `<name>.yaml|.pgm` và tự tạo `<name>_normalized.yaml|.pgm`.
-  Map normalized giữ origin/phạm vi vật lý, bảo toàn ô unknown, tăng độ phân giải tối
-  đa 4 lần và được tự chọn cho AMCL/Nav2. Có thể tạo lại trong Route Tool sau khi sửa;
-  map gốc không bị ghi đè. App preview và RViz/map_server cùng dùng YAML được chọn;
-  Nav2 costmap và route được vẽ chồng riêng trên occupancy map. Sao lưu map gốc,
-  map normalized và graph GeoJSON cùng nhau.
+  và đặt goal đơn lẻ là quy trình hiện dùng. Chuẩn hóa map vẫn do app thực hiện khi lưu SLAM.
+- **Map chuẩn hóa / Pre-Nav Editor:** GUI Route Tool riêng đã bị gỡ 2026-11-30 (ADR-092);
+  không còn console script `route_tool`, cờ `--route-tool`, hay bản nháp scratch. Từ ADR-094
+  Phase 5, tab `SLAM && Nav2` đã bị xoá; nhóm SAS trong tab Bản đồ & Điều hướng có combo map
+  `~/maps`, **Tải lại**, **Mở SAS với map này** (truyền `?load=`) và **Chọn làm AMCL/Nav2**.
+  SAS giữ bản web tĩnh offline (10 primitive, 4 kênh, undo/redo, project, export) và thêm 6
+  preview + Hiện/Ẩn costmap + 7 op làm sạch + Costmap Settings + Virtual Editor + **SAVE ALL**
+  8 artifact vào thư mục mới. Không còn `QFileDialog` cho map đã lưu; API localhost chỉ đọc,
+  chặn traversal/symlink. Save All không ghi đè/không tự apply. Keep-out chỉ được lưu cạnh map,
+  Nav2 chưa dùng filter. Costmap Studio vẫn giữ để xem costmap. Palette/band preview SAS
+  đã chốt tại [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](docs/SAS_COSTMAP_PREVIEW_SPEC.md);
+  đây là baseline hiển thị, không phải palette RViz.
+- **Gộp 3D→2D khi lưu map SLAM (ADR-079, 2026-11-28):** mặc định TẮT. Bật bằng
+  `./run_robot.sh --slam-voxel --mapping`, `MECANUM_SLAM_VOXEL=1` hoặc
+  `ros2 launch mecanum_ai camera_3d.launch.py slam_voxel:=true`; từ ADR-094 Phase 5 (tab
+  `SLAM & Nav2` đã bỏ) chính flag/env này quyết định bake lúc bấm Lưu. Node `slam_voxel_fusion` phát
+  `/slam/voxel_projected_map` (latched) + markers, dùng `/map`, `/scan/local`,
+  `/camera/points_3d`, `/scene`, `/imu/data`, `/odom` và TF `map→base_link` do SLAM chủ.
+  Khi tick, dashboard gọi `map_saver_cli -t /slam/voxel_projected_map -f <name>_voxel` rồi
+  normalize; file mới `<name>_voxel_normalized_4x.yaml/.pgm` không ghi đè map gốc, không tự
+  nạp AMCL/Nav2, không goal/`cmd_vel`. Soft claim Rule 6 vẫn giữ: chỉ một chủ `map→odom`.
+  Module dùng chung `map_cleanup.py` và `map_normalizer.py` vẫn xử lý occupancy trinary theo
+  quy trình lưu map. Bộ chuẩn hóa
+  hiện không xóa đốm occupied rời rạc; map nhiễu từ SLAM cần xử lý ở scan/pose.
+ - **Global VoxelLayer từ cloud đã xác nhận (ADR-080, 2026-11-28):** opt-in RIÊNG, mặc định TẮT.
+   Bật bằng `./run_robot.sh --slam-voxel --voxel-global --mapping`, `MECANUM_NAV_GLOBAL_VOXEL=1`,
+   hoặc `ros2 launch mecanum_robot navigation.launch.py voxel_global:=true` (tự kéo `camera_3d:=true`).
+   Node ADR-079 giờ phát thêm `/slam/voxel_projected_cloud` (PointCloud2 `base_link`, tâm voxel
+   có z theo bin 0.05 m, tầm ≤ 2 m, cap 2000 điểm). `nav2_camera_3d.add_global_voxel_layer()`
+   chèn `voxel_layer` giữa `static_layer` và `inflation_layer`, `combination_method=1`,
+   `mark_threshold=2`, `publish_voxel_map:false`; **không** đọc `/camera/points_3d` raw ở global
+   (ADR-048 vẫn cấm), không sửa `nav2_params.yaml` trên đĩa. Voxel grid 3D dùng chung
+   `origin_z=0`, `z_resolution=0.05`, `z_voxels=12` với plugin; chiếu 2D = cột có voxel xác nhận,
+   không dilation — inflation chỉ do `InflationLayer`. Flag/checkbox thiếu ⇒ global costmap y hệt
+   hiện trạng; không autoload map, không restart Nav2, không goal/`cmd_vel`. Runtime RViz/costmap
+   và khả năng planner không bị vỡ path vẫn **NOT VERIFIED** chờ user đo vật thật.
+ - Khi lưu SLAM, dashboard giữ map gốc `<name>.yaml|.pgm` và tự tạo
+  `<name>_normalized.yaml|.pgm`. Map normalized giữ origin/phạm vi vật lý, bảo toàn ô
+  unknown, tăng độ phân giải tối đa 4 lần và được tự chọn cho AMCL/Nav2. Map gốc không
+  bị ghi đè. App preview và RViz/map_server cùng dùng YAML được chọn; Nav2 costmap và
+  route được vẽ chồng riêng trên occupancy map. Sao lưu map gốc, map normalized và
+  graph GeoJSON cùng nhau.
 - **SLAM/AMCL/Nav2:** tham số chung ở `src/mecanum_robot/config/nav2_params.yaml`,
   SLAM ở `slam_toolbox.yaml`; cấu hình phần cứng/laptop ở `robot.yaml`, EKF ở
   `ekf.yaml`, tay cầm ở `gamepad.yaml`.
@@ -282,7 +319,7 @@ Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 
   path-following chủ động lùi; lùi ngắn vẫn có thể xảy ra trong recovery `BackUp`.
 - **Giới hạn lệnh Nav2:** `laptop_controller.py` chỉ nhận `/cmd_vel_safe` khi ở
   mode NAV, kiểm tra freshness của encoder ESP32 và `/scan/local`, rồi đổi vận tốc
-  mecanum sang RPM bốn bánh. Slider PWM Nav2 giới hạn 100–200, cập nhật SpeedLimit
+  mecanum sang RPM bốn bánh. Slider PWM Nav2 giới hạn 100–200 (ADR-039: 100 ≈ 30 rpm, 200 ≈ 60 rpm; thanh tự do cùng thang cho tay cầm/AI/AUTO/MIT, sàn 100 mọi chế độ), cập nhật SpeedLimit
   cho DWB/tốc độ quay Shim, và gửi PWM ceiling xuống STM32 để giới hạn đầu ra sau PID.
   Giá trị slider là trần công suất/tốc độ tối đa tương đương mức PWM điều khiển tay
   cầm; nó không buộc mỗi lệnh vận tốc nhỏ của DWB phải phát đúng PWM đó. Collision
@@ -298,8 +335,11 @@ Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 
   `/robot/rviz_costmap_visibility`; controller phát lại trạng thái ở
   `/robot/rviz_costmap_visibility/status`. Nếu đổi profile/frame, RViz có thể
   restart nhưng cloud gần nhất được giữ bằng transient-local QoS. Palette costmap
-  dùng chung trong `mecanum_robot/costmap_palette.py`: xanh tím, xanh dương,
-  cyan/turquoise và tím magenta trên dải 0..255. Rainbow của lớp LiDAR là intensity
+  RViz/dashboard/Costmap Studio dùng `mecanum_robot/costmap_palette.py` (ADR-091):
+  xanh tím, xanh dương, cyan/turquoise và tím magenta trên dải 0..255. SAS Pre-Nav
+  browser preview dùng bảng riêng đã chốt tại
+  [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](docs/SAS_COSTMAP_PREVIEW_SPEC.md); hai bảng
+  màu cố ý tách riêng, không copy lẫn nhau. Rainbow của lớp LiDAR là intensity
   scan riêng, không phải costmap.
 
 ## Xung đột đã rà soát và giới hạn còn lại
@@ -330,9 +370,10 @@ Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 
 
 1. Dashboard dừng SLAM trước khi bật AMCL và dừng localization khi quay lại SLAM;
    lý do là hai node đều phát `map→odom`.
-2. STOP/MANUAL/MIT/AUTO/NAV được phân quyền tại `laptop_controller`: Nav2 chỉ
+2. STOP/MANUAL/MIT/AUTO/NAV/NL được phân quyền tại `laptop_controller`: Nav2 chỉ
    nhận `/cmd_vel_safe` trong NAV; dashboard/tay cầm chỉ nhận `/cmd_vel_teleop`
-   trong MANUAL; MIT App Inventor chỉ nhận `/cmd_vel_mit` trong MIT; AUTO chạy
+   trong MANUAL; MIT App Inventor chỉ nhận `/cmd_vel_mit` trong MIT; trợ lý AI chỉ
+   nhận `/cmd_vel_nl` trong NL (cùng cổng an toàn MANUAL, ADR-030); AUTO chạy
    thuật toán nội bộ. Chọn mode mới gửi STOP trước khi cấp quyền mới. Các lệnh
    PWM4/WHEELRPM chỉ chạy ở MANUAL; PIDEN chỉ ở STOP/MANUAL. Đây là cổng lệnh
    vận tốc của controller, không chặn người cố ý phát lệnh thẳng xuống topic TX
@@ -880,7 +921,7 @@ thuật toán không cùng điều khiển bánh trong luồng dashboard chuẩn
   của footprint, trùng cảnh báo trong log Nav2 trước đó. Đặt cả local/global và
   giới hạn dashboard thành `0.16 m`; YAML parse và build package hoàn tất.
 
-## Khôi phục hiển thị map sau khi sửa bằng Route Tool (2026-11-01)
+## Khôi phục hiển thị map sau khi chỉnh map (2026-11-01)
 
 - Log AMCL cho thấy map đã được nạp thành công: `map_server` đọc
   `/home/minhquan/maps/room_map_normalized.yaml` (612×416, 0.0125 m/cell), AMCL
@@ -1211,3 +1252,13 @@ thuật toán không cùng điều khiển bánh trong luồng dashboard chuẩn
   khai báo. YAML đã đọc lại qua đường dẫn `install/.../config/nav2_params.yaml`
   và xác nhận cả hai giá trị là `0.16`. Do `--symlink-install`, thay đổi YAML
   được phản ánh trực tiếp trong install tree; cần khởi động lại Nav2 để nạp.
+
+
+## 2026-11-19 — ADR-041 (an toàn Nav2)
+- Global costmap có lại LiDAR (≤ 2.5 m) + voxel camera/YOLO khi camera_3d ⇒ planner đổi đường quanh vật cản mới.
+- `laptop_controller` `nav_person_slowdown` (mặc định False): YOLO thấy người gần ⇒ SpeedLimit Nav2 tối đa 40 % trong 2 s; chỉ giảm, cap STM32 không đổi.
+
+
+## 2026-11-20 — ADR-046/047
+- Lái tay có PID: thanh PWM = trần tốc độ bánh (100 ≈ 30 rpm), duty tới 200, sàn 140 (trước: thanh 100 ghim duty 120 < ngưỡng khởi động ⇒ bánh đứng).
+- IMU/encoder: QoS depth 25/10 + timestamp IMU giữ khoảng cách mẫu Pi (Madgwick dt đúng).

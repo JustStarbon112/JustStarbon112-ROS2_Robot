@@ -3,7 +3,7 @@
 > Báo cáo sự cố/đo đạc lịch sử ngày 2026-10-20; một số giá trị firmware và Nav2
 > trong thân tài liệu có thể đã thay đổi. Cấu hình hiện tại ở `config/robot.yaml`,
 > `config/nav2_params.yaml` và source firmware; xem
-> [`PROJECT_STATE_AND_RECOVERY.md`](../../PROJECT_STATE_AND_RECOVERY.md) trước khi áp dụng.
+> [`docs/PROJECT_STATE_AND_RECOVERY.md`](../../docs/PROJECT_STATE_AND_RECOVERY.md) trước khi áp dụng.
 
 Ngày: 2026-10-20 (bổ sung sau buổi hiệu chuẩn odometry)
 Điều kiện đo: robot **treo lên cao** (bánh quay tự do, không trượt, không va chạm).

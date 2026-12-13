@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate isolated RViz configs for SAS static-costmap layer audits.
 
-Profiles (matching SAS_STATIC_COSTMAP_RVIZ_FIX.md):
+Profiles (matching docs/reports/SAS_STATIC_COSTMAP_RVIZ_FIX.md):
   static   - map + global static/inflation mesh
   global   - map + global mesh
   local    - map + local rolling-window mesh

@@ -108,10 +108,9 @@ src/mecanum_robot/             # ROS 2 package: gateway, controller, odometry, N
 src/mecanum_ai/                # perception, depth, YOLO và trợ lý AI
 firmware/                      # firmware ESP32 và STM32
 pi/                            # service/gateway dành cho Raspberry Pi
-config/                        # cấu hình robot, EKF và Nav2
-launch/                        # các launch file ROS 2
 scripts/                       # cài đặt, deploy, đo và hiệu chuẩn
 docs/                          # mục tiêu, trạng thái, quyết định và kế hoạch kỹ thuật
+reference/                     # sơ đồ, project App Inventor và tài liệu tham khảo
 ```
 
 ## Trạng thái dự án

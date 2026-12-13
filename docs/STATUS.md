@@ -1,5 +1,7 @@
 # TRẠNG THÁI HIỆN TẠI
 
+> Cập nhật: **2026-12-13 · OpenCode** — sắp xếp lại cấu trúc repository công khai: tài liệu chuyên sâu vào `docs/`, báo cáo SAS/Nav2 vào `docs/reports/`, tài liệu phần cứng vào `docs/hardware/`, App Inventor và sơ đồ vào `reference/`, script vận hành vào `scripts/`. Không thay đổi mã nguồn hoặc hành vi runtime.
+
 > Cập nhật: **2026-12-12 · OpenCode** — chuẩn bị phát hành toàn bộ snapshot mã nguồn lên repository public `JustStarbon112/ROS2_Robot`; đã loại build/install/log/cache và artifact sinh tự động khỏi phạm vi upload. Các giới hạn runtime Nav2/Pi nêu bên dưới vẫn giữ nguyên.
 
 > Cập nhật: **2026-12-06 18:07 · OpenCode** (ADR-145: rollback ADR-144, khôi phục dashboard Claude đã chạy; build/test PASS; runtime Nav2 chưa xác minh; ⚠ Pi sụt áp; gateway STM32-health chưa deploy)
@@ -151,7 +153,7 @@
 - **35 RPM:** đạt, worst spread **1.967%** tại `left`; report `scripts/8dir_verify_35rpm.json`.
 - **20 RPM:** không đạt với trim hiện tại `[10,-20,15,-10]` — 12.221% tại `left`; thử trim `[9,-17,14,-9]` còn 4.398%, `[9,-13,14,-9]` còn 3.700%, vẫn >2%. Không lưu candidate lỗi; trim hiện tại giữ nguyên.
 - **Kết luận:** calibration hiện tại hỗ trợ Nav2 ở 35 RPM; 20 RPM cần trim theo dải tốc độ hoặc test trên sàn có tải.
-- **Report:** `8DIR_LOW_SPEED_VERIFICATION_2026-12-05.md`; RViz 3D/bridge đã đóng sau test.
+ - **Report:** `docs/reports/8DIR_LOW_SPEED_VERIFICATION_2026-12-05.md`; RViz 3D/bridge đã đóng sau test.
 - **Giữ:** `nav2_params.yaml`, PGM/YAML, controller/planner, motor/firmware, safety không đổi.
 
 ## Cập nhật 2026-12-05 — ADR-129: SAS chỉ làm sạch ngoài map + lưu một map ổn định (OpenCode)
@@ -159,7 +161,7 @@
 - **Đã sửa:** thêm operation `outside_only`; mặc định nút chính chỉ đổi ô ngoài map thành UNKNOWN, giữ nguyên tuyệt đối ô nội bộ (có kiểm tra `interior_changed_cells == 0`). Nút LÀM SẠCH SÂU kiểu cũ để riêng, có cảnh báo.
 - **Save:** bỏ thư mục timestamp; lưu đè một cặp `map.yaml` + `map.pgm` trong thư mục đang mở; map SLAM gốc lần đầu dùng một thư mục `_edited` cố định; tạo `.bak` một lần; bỏ manifest/validation/project khỏi Save thường. Nút Save khóa khi `mapVersion == savedMapVersion`.
 - **Đo map thật 340×344:** outside-only đổi 493 ô, **0 ô nội bộ**, giữ nguyên chai/vật cản nhỏ.
-- **Test:** robot **735 passed, 2 skipped**; AI + virtual **133 passed, 2 skipped**; build `mecanum_robot` PASS; báo cáo `SAS_OUTSIDE_ONLY_SAVE_FIX.md`.
+- **Test:** robot **735 passed, 2 skipped**; AI + virtual **133 passed, 2 skipped**; build `mecanum_robot` PASS; báo cáo `docs/reports/SAS_OUTSIDE_ONLY_SAVE_FIX.md`.
 - **Chưa xác minh:** thao tác Save/clean trực tiếp trên trình duyệt với map thật; cần xác nhận thư mục `_edited` đúng ý.
 - **Giữ:** PGM/YAML gốc, `nav2_params.yaml`, controller/planner, motor/firmware, safety không đổi.
 
@@ -167,14 +169,14 @@
 - **Nguyên nhân:** `collision_monitor` có lifecycle manager riêng, đồng thời dashboard ADR-088 gửi `activate` khi `controller_server` còn `inactive` trong lúc manager đang configure; `change_state` timeout, Nav2 không active nên `costmap_visualizer` không có costmap để vẽ. `/scan/local` cũng trễ vài giây đầu do TF odom→laser.
 - **Đã sửa:** gộp `collision_monitor` vào `lifecycle_manager_navigation`, bỏ manager riêng; dashboard fallback chỉ chạy sau 60 s (60/90/120 s), tối đa một lần, không activate khi manager còn configure; log rõ khi `/scan/local` bắt đầu phát.
 - **Live test thủ công:** `controller_server`, `smoother_server`, `planner_server`, `bt_navigator`, `collision_monitor` đều `active [3]`; `/scan/local` ~7 Hz; `/global_costmap/costmap` ~1 Hz; sau lệnh show, `/global_costmap/visual_mesh` có `mesh_resource` file `.dae`, `/local_costmap/visual_mesh` có marker.
-- **Test:** robot **732 passed, 2 skipped**; build `mecanum_robot` PASS; `py_compile` PASS. Chi tiết: `NAV2_LIFECYCLE_COSTMAP_FIX.md`.
+- **Test:** robot **732 passed, 2 skipped**; build `mecanum_robot` PASS; `py_compile` PASS. Chi tiết: `docs/reports/NAV2_LIFECYCLE_COSTMAP_FIX.md`.
 - **Chưa xác minh:** click nút costmap trên dashboard trong phiên app thật; Nav2 goal trên sàn; Pi `get_throttled=0x50005` vẫn là lỗi nguồn.
 - **Giữ:** `nav2_params.yaml` `22bf75ced2d48b1ca974d8a52bb1ea2edebd92ffef75294caba2ad474dc64770`; PGM/YAML, controller/planner, motor/firmware, safety không đổi.
 
 ## Cập nhật 2026-12-05 — ADR-127: exact EDT + RViz layer profiles + max-speed trim (OpenCode)
 - **Đã sửa:** `pre_nav_palette.js` dùng **exact Euclidean distance transform** (thay chamfer 8 hướng) và công thức cost Nav2 `floor(252*exp(-k*(d-inscribed)))`; `pre_nav.js` gọi helper palette. Thêm `scripts/rviz_layer_probe.py` + `MECANUM_RVIZ_LAYER_PROFILE` (`static/global/local/lidar/camera/nav2/combined`); mặc định `nav2` tắt dynamic/camera để vùng đỏ/hồng không bị nhầm là static inflation.
 - **Calibration sau trim:** 8 hướng × 20 s, nghỉ 5 s, bánh kê. **60 RPM** (đường WHEELRPM/Nav2 thật) đạt spread **1.284 %** tại `forward_right`; **55 RPM** đạt **1.534 %** tại `right`; có retry riêng hướng xấu. Trim lưu **FL/FR/RL/RR = [10, -20, 15, -10]**, PID giữ `[0.5,2.0,0.0]`.
-- **PWM4 200:** firmware bỏ qua `pwmTrim`; đo open-loop với trim cho spread lớn, không dùng làm nghiệm thu. Report: `scripts/8dir_max_pwm_2026-12-05.json`, `scripts/8dir_pwm200_equiv_2026-12-05.json`; báo cáo audit `SAS_STATIC_COSTMAP_RVIZ_FIX.md`.
+- **PWM4 200:** firmware bỏ qua `pwmTrim`; đo open-loop với trim cho spread lớn, không dùng làm nghiệm thu. Report: `scripts/8dir_max_pwm_2026-12-05.json`, `scripts/8dir_pwm200_equiv_2026-12-05.json`; báo cáo audit `docs/reports/SAS_STATIC_COSTMAP_RVIZ_FIX.md`.
 - **Test:** robot **731 passed, 2 skipped**; AI + virtual layer **133 passed, 2 skipped**; build `mecanum_robot` PASS; `node --check`/`py_compile` PASS. RViz 3D + bridge đã đóng sau test.
 - **Chưa xác minh:** RViz live A–F bằng ảnh; Nav2 goal trên sàn; map 340×434 (đang dùng 340×344); PWM4 open-loop ≤2 %.
 - **Giữ:** `nav2_params.yaml` `22bf75ced2d48b1ca974d8a52bb1ea2edebd92ffef75294caba2ad474dc64770`; PGM/YAML gốc, TF/EKF, motor/firmware, safety không đổi.
@@ -467,7 +469,7 @@
 
 ## Cập nhật 2026-12-03 00:52 — Chốt baseline hiển thị costmap SAS (OpenCode)
 - **Vì sao:** User xác nhận trên `app.py` rằng phần costmap hiển thị đã đúng. Cần khóa đặc tả palette/alpha/band hiện tại vào tài liệu để các lần chỉnh UI sau không vô tình làm mất toàn bộ bảng màu/band đang chạy.
-- **Đã làm:** Thêm `docs/SAS_COSTMAP_PREVIEW_SPEC.md` làm nguồn chân lý cho token static, alpha theo mode, band 3 lớp, fill 36 %, z-order, cache/version, checklist và quy trình đổi màu. Đồng bộ `README.md`, `PROJECT_STATE_AND_RECOVERY.md`, `docs/NAV2_ZIP_COSTMAP_EXTRACTION.md`, `PATCH_NOTES.md`, ADR-096, `SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md`, CHANGELOG/STATUS. Không đổi code, test, PGM/YAML, plugin hay runtime.
+- **Đã làm:** Thêm `docs/SAS_COSTMAP_PREVIEW_SPEC.md` làm nguồn chân lý cho token static, alpha theo mode, band 3 lớp, fill 36 %, z-order, cache/version, checklist và quy trình đổi màu. Đồng bộ `README.md`, `docs/PROJECT_STATE_AND_RECOVERY.md`, `docs/NAV2_ZIP_COSTMAP_EXTRACTION.md`, `PATCH_NOTES.md`, ADR-096, `docs/reports/SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md`, CHANGELOG/STATUS. Không đổi code, test, PGM/YAML, plugin hay runtime.
 - **Không đổi:** `nav2_params.yaml` `22bf75ce…64770`; meta/forms `b4381c1f…fd2` / `a00774c5…0ac`; `SASPalette.VERSION=1.0.0`; `SASPreNav.version=1.1.0`; `SHA256SUMS` của web assets.
 - **Verification:** User visual **PASS 2026-12-03** (chỉ phần hiển thị costmap). Docs-only: `tools/docs_check.sh --strict` PASS; `sha256sum -c SHA256SUMS` PASS; không chạy lại FULL pytest/build vì không đổi code.
 - **Chưa xác minh / tiếp theo:** Save All `~/maps` thật, Nav2/RViz live, lifecycle `active [3]` và KeepoutFilter vẫn **NOT TESTED/BLOCKED**. Không commit/push/reset/clean, không restart stack, không goal/`cmd_vel`.
@@ -774,7 +776,7 @@
 
 ## Cập nhật 2026-11-25 01:15 — Nav2/EKF hết quá tải nhịp realtime (OpenCode)
 - **Bằng chứng:** log 01:07 user xác nhận `lifecycle_manager_navigation: Managed nodes are active`, `bt_navigator: Begin navigating from (0.35,-0.03) to (2.65,1.08)`, `controller_server: Received a goal` — nghĩa là map/lifecycle/profile 00:29 + 00:40 đã ĐẠT. Còn lại `BehaviorTreeEngine: tick rate 50.00 exceeded` (nhiều lần/0.1 s), `controller_server: Control loop missed 10.0000Hz`, `ekf_node: Failed to meet update rate` 0.051–0.078 s.
-- **Đã sửa:** `nav2_params.yaml`: `bt_loop_duration` 20 → 40 ms (25 Hz), MPPI `batch_size` 1000 → 500; giữ `controller_frequency: 10.0` theo ADR-041, giữ `model_dt=0.1`/`time_steps=20`/9 critic/`vx_max=0.25`/`vy_max=0.18`/`wz_max=1.1`/`collision_margin_distance=0.03`/`critical_weight=10.0` (ADR-025/044). `ekf.yaml`: `frequency` 20 → 10 Hz, `print_diagnostics: false`; giữ `predict_to_current_time: true`, `sensor_timeout: 0.25`, `two_d_mode: true`. Sửa 2 doc cũ còn ghi EKF 20 Hz (`PROJECT_STATE_AND_RECOVERY.md`, `docs/PLAN_CAMERA_LIDAR_AI.md`). Không đụng limits/tốc độ/arbiter/watchdog, không ADR mới, không commit/push, không xoá map/backup.
+- **Đã sửa:** `nav2_params.yaml`: `bt_loop_duration` 20 → 40 ms (25 Hz), MPPI `batch_size` 1000 → 500; giữ `controller_frequency: 10.0` theo ADR-041, giữ `model_dt=0.1`/`time_steps=20`/9 critic/`vx_max=0.25`/`vy_max=0.18`/`wz_max=1.1`/`collision_margin_distance=0.03`/`critical_weight=10.0` (ADR-025/044). `ekf.yaml`: `frequency` 20 → 10 Hz, `print_diagnostics: false`; giữ `predict_to_current_time: true`, `sensor_timeout: 0.25`, `two_d_mode: true`. Sửa 2 doc cũ còn ghi EKF 20 Hz (`docs/PROJECT_STATE_AND_RECOVERY.md`, `docs/PLAN_CAMERA_LIDAR_AI.md`). Không đụng limits/tốc độ/arbiter/watchdog, không ADR mới, không commit/push, không xoá map/backup.
 - **Số đo:** `py_compile` + YAML parse PASS; targeted **18 passed**; FULL **590 passed, 6 skipped**; `colcon build --packages-select mecanum_robot` PASS; bản cài có `bt_loop_duration: 40`, `batch_size: 500`, `frequency: 10.0`, `print_diagnostics: false`; `tools/docs_check.sh` **0 lỗi, 0 cảnh báo**. Pytest ưu tiên source: `source /opt/ros/humble/setup.bash && source install/setup.bash && export PYTHONPATH=$PWD/src/mecanum_robot:$PYTHONPATH && QT_QPA_PLATFORM=offscreen python3 -m pytest src/mecanum_robot/test -q`.
 - **Cần user verify runtime:** restart `./run_robot.sh --stop && ./run_robot.sh --lite --skip-build` → bật AMCL/Nav2 → gửi goal. Kỳ vọng log không còn `tick rate 50.00 exceeded`, `Control loop missed 10Hz`, `EKF Failed to meet update rate`. Nếu vẫn miss: đo riêng CPU/DDS/`/scan/local` rồi mới đề xuất ADR hạ controller 5 Hz — không tự đổi.
 - **Không làm:** không commit/push, không xoá map/backup, không viết ADR mới.
@@ -1272,7 +1274,7 @@ Kiểm chứng: overlay production trên thùng carton và tấm xốp đều n�
   radius/scaling riêng (mặc định `legacy`/0); `virtual_layer.hpp/cpp` thêm chế độ independent opt-in
   (sau inflation, tự decay rồi `max`, không double inflation); 2 file RViz `/plan` → `Lines` xanh `0;220;80`.
   Test mới `test_sas_pre_nav.py` + HTTP test, cập nhật test hash vendor và test RViz path.
-  Báo cáo đầy đủ: `SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md`.
+  Báo cáo đầy đủ: `docs/reports/SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md`.
 - **Số đo:** `py_compile` PASS; targeted **39 passed**; FULL `pytest -q --ignore=build --ignore=install --ignore=log`
   **738 passed, 3 skipped** (22.06 s; baseline 732 + 6 test); `colcon build --symlink-install --packages-select
   mecanum_robot nav2_virtual_layer` **2 packages finished, 0 failed**; `tools/docs_check.sh --strict` PASS cuối.

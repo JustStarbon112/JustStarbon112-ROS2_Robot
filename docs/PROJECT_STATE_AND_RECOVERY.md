@@ -1,6 +1,6 @@
 # Trạng thái dự án và hướng dẫn khôi phục
 
-> **Agent: đọc [`AGENTS.md`](AGENTS.md) và [`docs/STATUS.md`](docs/STATUS.md) trước.**
+> **Agent: đọc [`AGENTS.md`](../AGENTS.md) và [`docs/STATUS.md`](STATUS.md) trước.**
 > File này là tài liệu kỹ thuật sâu (Tier 2) — chỉ cập nhật khi thay đổi cơ chế an toàn,
 > PID, arbiter, watchdog hoặc TF tree. Trạng thái ngắn gọn nằm ở `docs/STATUS.md`.
 
@@ -274,7 +274,7 @@ Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 
   8 artifact vào thư mục mới. Không còn `QFileDialog` cho map đã lưu; API localhost chỉ đọc,
   chặn traversal/symlink. Save All không ghi đè/không tự apply. Keep-out chỉ được lưu cạnh map,
   Nav2 chưa dùng filter. Costmap Studio vẫn giữ để xem costmap. Palette/band preview SAS
-  đã chốt tại [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](docs/SAS_COSTMAP_PREVIEW_SPEC.md);
+  đã chốt tại [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](SAS_COSTMAP_PREVIEW_SPEC.md);
   đây là baseline hiển thị, không phải palette RViz.
 - **Gộp 3D→2D khi lưu map SLAM (ADR-079, 2026-11-28):** mặc định TẮT. Bật bằng
   `./run_robot.sh --slam-voxel --mapping`, `MECANUM_SLAM_VOXEL=1` hoặc
@@ -338,7 +338,7 @@ Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 
   RViz/dashboard/Costmap Studio dùng `mecanum_robot/costmap_palette.py` (ADR-091):
   xanh tím, xanh dương, cyan/turquoise và tím magenta trên dải 0..255. SAS Pre-Nav
   browser preview dùng bảng riêng đã chốt tại
-  [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](docs/SAS_COSTMAP_PREVIEW_SPEC.md); hai bảng
+  [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](SAS_COSTMAP_PREVIEW_SPEC.md); hai bảng
   màu cố ý tách riêng, không copy lẫn nhau. Rainbow của lớp LiDAR là intensity
   scan riêng, không phải costmap.
 
@@ -422,7 +422,7 @@ Timeout 2,5 giây lớn hơn chu kỳ costmap toàn cục 1 Hz và cục bộ 2 
 - Báo cáo ngày 2026-10-20 ghi scan 10 Hz và các vị trí/chi tiết IMU cũ; `robot.yaml`
   hiện throttle scan là 7 Hz và cảm biến là ICM-20948. Các báo cáo đó là nhật ký đo,
   không phải tham số live.
-- `CHECKPOINT_esp32_fix.md` ghi trạng thái baud/đường serial tháng 10-19; hiện
+- `docs/hardware/CHECKPOINT_esp32_fix.md` ghi trạng thái baud/đường serial tháng 10-19; hiện
   `robot.yaml` đặt `esp32_baud: 921600`. Không flash lại chỉ dựa trên checkpoint.
 
 ## Kiểm tra chuyển động và ESP32 — 2026-10-30
@@ -772,9 +772,9 @@ thuật toán không cùng điều khiển bánh trong luồng dashboard chuẩn
   vắng mặt, SLAM/Nav2 sẽ chưa có `/scan` cho tới khi sensor được kết nối lại.
 
 - `README.md`: hướng dẫn người dùng và cách chạy.
-- `PROTOCOL.md`, `firmware/README.md`: wire protocol và firmware.
+- `docs/PROTOCOL.md`, `firmware/README.md`: wire protocol và firmware.
 - `tools/TUNNEL.md`: WSL/Pi tunnel, Fast DDS Discovery Server và cài lại services.
-- `CHECKPOINT_esp32_fix.md`, `COORDINATION.md`, và các file có ngày trong tên ở
+- `docs/hardware/CHECKPOINT_esp32_fix.md`, `docs/COORDINATION.md`, và các file có ngày trong tên ở
   `src/mecanum_robot/`: hồ sơ lịch sử/đo đạc; đọc cùng cảnh báo ngày tháng, không
   thay cấu hình đang có.
 

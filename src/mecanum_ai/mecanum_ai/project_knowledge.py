@@ -15,7 +15,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-DOC_FILES = ("README.md", "AGENTS.md", "PROTOCOL.md", "docs/GOAL.md", "docs/STATUS.md", "docs/DECISIONS.md",
+DOC_FILES = ("README.md", "AGENTS.md", "docs/PROTOCOL.md", "docs/GOAL.md", "docs/STATUS.md", "docs/DECISIONS.md",
              "docs/PLAN_CAMERA_LIDAR_AI.md", "docs/CAMERA_DIAGNOSIS.md", "tools/TUNNEL.md")
 STOP = set("va la cua cho cac nhung mot co khong duoc trong khi thi de nay do voi tu den tren duoi o ra vao bang the "
            "nao gi sao ban minh toi robot the a an the is of to in and or for with on at by from".split())

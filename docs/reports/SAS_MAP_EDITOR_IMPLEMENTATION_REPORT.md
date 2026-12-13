@@ -108,10 +108,10 @@ Triển khai ADR-094 (phase 1–5) + ADR-095 (phase 6) đạt mức **offline/un
 - User xác nhận trên `app.py` rằng “những gì tôi muốn hiển thị trên costmap đã thành
   công”. Đây là xác nhận **visual**, không phải xác nhận Save All/Nav2 runtime.
 - Đặc tả canonical được tạo tại
-  [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](docs/SAS_COSTMAP_PREVIEW_SPEC.md), gồm token
+  [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](../SAS_COSTMAP_PREVIEW_SPEC.md), gồm token
   static, alpha theo mode, band 3 lớp, fill 36 %, z-order, cache/version, checklist
   và quy trình đổi màu có kiểm soát.
-- Tài liệu liên quan đã đồng bộ: `README.md`, `PROJECT_STATE_AND_RECOVERY.md`,
+- Tài liệu liên quan đã đồng bộ: `README.md`, `docs/PROJECT_STATE_AND_RECOVERY.md`,
   `docs/NAV2_ZIP_COSTMAP_EXTRACTION.md`, `PATCH_NOTES.md`, ADR-096,
   `CHANGELOG.md`, `STATUS.md`.
 - Không đổi code, test, PGM/YAML, plugin, `nav2_params.yaml` hay meta/forms trong lượt

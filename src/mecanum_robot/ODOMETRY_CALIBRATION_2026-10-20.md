@@ -3,7 +3,7 @@
 > **Báo cáo đo lịch sử 2026-10-20.** Các số đo không tự cập nhật theo cấu hình
 > hiện tại. Nguồn chuẩn hôm nay là `config/robot.yaml`, `config/ekf.yaml` và mã
 > `laptop_controller.py`; đặc biệt ICM-20948 đã thay cho mô tả MPU6050 trong báo cáo.
-> Xem [`PROJECT_STATE_AND_RECOVERY.md`](../../PROJECT_STATE_AND_RECOVERY.md).
+> Xem [`docs/PROJECT_STATE_AND_RECOVERY.md`](../../docs/PROJECT_STATE_AND_RECOVERY.md).
 
 Ngày: 2026-10-20
 Điều kiện đo: robot **treo lên cao** (bánh quay tự do, không trượt, không va chạm).
@@ -156,4 +156,4 @@ cố ý zero twist để pose EKF không tiến → `/odom_raw` twist = 0. Đây
 - `scripts/test_odometry_8_directions.py` — 8 hướng qua `/cmd_vel` kèm
   giám sát an toàn bằng LiDAR (bỏ qua hướng bị vật cản chặn).
 - `scripts/probe_esp_rpm.py` — đọc `GETCFG` và đối chiếu 3 cách đo tốc độ.
-- `../restart_clean_stack.sh` — dọn các phiên cũ và khởi động 1 stack sạch.
+- `../../scripts/restart_clean_stack.sh` — dọn các phiên cũ và khởi động 1 stack sạch.

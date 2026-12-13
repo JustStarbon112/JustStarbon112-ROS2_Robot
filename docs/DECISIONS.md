@@ -755,7 +755,7 @@ không restart container, `get_throttled=0x0`, nhiệt < 75 °C.
 
 ## ADR-007 — Tài liệu cập nhật theo tầng, CHANGELOG là kênh bàn giao
 **Trạng thái:** ACCEPTED · 2026-11-10
-**Bối cảnh:** Hai agent cùng làm; `PROJECT_STATE_AND_RECOVERY.md` đã 92 KB, `README.md`
+**Bối cảnh:** Hai agent cùng làm; `docs/PROJECT_STATE_AND_RECOVERY.md` đã 92 KB, `README.md`
 42 KB. Bắt cập nhật toàn bộ md mỗi lần sửa là tốn kém và dễ sinh nội dung sai.
 **Quyết định:** Áp dụng phân tầng ở `AGENTS.md` mục 4. Mỗi lần sửa code bắt buộc cập nhật
 `CHANGELOG.md` + `STATUS.md` + `CLAIMS.md`; các file lớn chỉ cập nhật khi đúng loại
@@ -2407,7 +2407,7 @@ thật vẫn **NOT VERIFIED** — user tự bấm nút và duyệt; không commi
 
 **Supersede có điều kiện:** ADR-093 mục 1 (chỉ sửa phần "không sửa index.html"); ADR-060 mục "không patch C++ upstream" và ADR-074 phần "offline only" chỉ bị thay khi user bật `cost_mode=independent`. Các phần còn lại của các ADR đó giữ nguyên.
 
-**Verification:** Backup `/home/minhquan/SAS_PRE_NAV_BACKUP/20261201_0055/`. `py_compile` PASS; targeted **39 passed** (gồm test HTTP `/api/validate` + `/api/clean` và 5 test cleanup/WKT/profile/save-all); FULL `pytest -q --ignore=build --ignore=install --ignore=log` **738 passed, 3 skipped** (22.06 s; baseline 732 + 6 test mới); `colcon build --symlink-install --packages-select mecanum_robot nav2_virtual_layer` **2 packages finished, 0 failed**; `tools/docs_check.sh --strict` 0 lỗi/0 cảnh báo ở bước cuối. Hash `nav2_params.yaml` vẫn `22bf75ce…64770`. Chi tiết từng mục PASS/NOT TESTED/BLOCKED: `SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md`. GUI màn hình thật, import map thật, costmap/chạy robot và RViz live **NOT VERIFIED**; không restart stack, không goal/`cmd_vel`, không commit/push/reset/clean.
+**Verification:** Backup `/home/minhquan/SAS_PRE_NAV_BACKUP/20261201_0055/`. `py_compile` PASS; targeted **39 passed** (gồm test HTTP `/api/validate` + `/api/clean` và 5 test cleanup/WKT/profile/save-all); FULL `pytest -q --ignore=build --ignore=install --ignore=log` **738 passed, 3 skipped** (22.06 s; baseline 732 + 6 test mới); `colcon build --symlink-install --packages-select mecanum_robot nav2_virtual_layer` **2 packages finished, 0 failed**; `tools/docs_check.sh --strict` 0 lỗi/0 cảnh báo ở bước cuối. Hash `nav2_params.yaml` vẫn `22bf75ce…64770`. Chi tiết từng mục PASS/NOT TESTED/BLOCKED: `docs/reports/SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md`. GUI màn hình thật, import map thật, costmap/chạy robot và RViz live **NOT VERIFIED**; không restart stack, không goal/`cmd_vel`, không commit/push/reset/clean.
 
 ### Bổ sung Phase 5 — 2026-12-01 12:56 (map picker, costmap toggle, bỏ tab SLAM && Nav2)
 

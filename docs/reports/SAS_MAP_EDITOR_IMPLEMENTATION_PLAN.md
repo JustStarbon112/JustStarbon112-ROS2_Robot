@@ -7,7 +7,7 @@
 > **Lưu ý lịch sử (2026-12-03):** Kế hoạch này đã được thực thi qua ADR-094/095/096.
 > Các mô tả màu trong tài liệu này là **đề xuất ban đầu**, không phải bảng màu
 > hiện tại. Bảng màu/band đang chạy đã chốt tại
-> [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](docs/SAS_COSTMAP_PREVIEW_SPEC.md); không dùng
+> [`docs/SAS_COSTMAP_PREVIEW_SPEC.md`](../SAS_COSTMAP_PREVIEW_SPEC.md); không dùng
 > mô tả cũ trong file này để sửa `pre_nav_palette.js`/`pre_nav.js`.
 
 **Phạm vi:** nâng cấp SAS Map Editor hiện có thành Pre-Navigation Map Editor cho ROS 2 Humble/Nav2/AMCL/MPPI robot mecanum. Không viết lại editor từ đầu.
@@ -278,8 +278,8 @@ Nguyên tắc: `Dynamic Artifact Candidate` chỉ đánh dấu xem xét, không 
 ### RViz / config / docs / test
 
 - `rviz/mecanum_nav2.rviz`, `test/test_rviz_plan_dots.py`.
-- `docs/DECISIONS.md` ADR-094, `docs/CHANGELOG.md`, `docs/STATUS.md`, `docs/CLAIMS.md`, `README.md`, `PROJECT_STATE_AND_RECOVERY.md`.
-- `SAS_MAP_EDITOR_IMPLEMENTATION_PLAN.md`, `SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md` (root repo, tạo ở Build mode).
+- `docs/DECISIONS.md` ADR-094, `docs/CHANGELOG.md`, `docs/STATUS.md`, `docs/CLAIMS.md`, `README.md`, `docs/PROJECT_STATE_AND_RECOVERY.md`.
+- `docs/reports/SAS_MAP_EDITOR_IMPLEMENTATION_PLAN.md`, `docs/reports/SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md` (thư mục báo cáo, tạo ở Build mode).
 - Test mới: `test_sas_clean_api.py`, `test_sas_save_all.py`, `test_sas_virtual_wkt.py`, `test_sas_cost_profiles.py`, `test_sas_preview.py`, `src/nav2-virtual-layer/.../test/test_virtual_inflation.cpp`.
 
 ---
@@ -331,7 +331,7 @@ Build `nav2_virtual_layer`, `mecanum_robot`; offscreen kiểm RViz config `/plan
 
 ## 13. BÁO CÁO CUỐI (sẽ tạo ở Build mode)
 
-`SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md` với 16 mục đúng yêu cầu, classification rõ PASS / FAIL / NOT TESTED / BLOCKED. Không ghi PASS nếu chỉ đọc code; runtime chưa chạy thì ghi NOT TESTED.
+`docs/reports/SAS_MAP_EDITOR_IMPLEMENTATION_REPORT.md` với 16 mục đúng yêu cầu, classification rõ PASS / FAIL / NOT TESTED / BLOCKED. Không ghi PASS nếu chỉ đọc code; runtime chưa chạy thì ghi NOT TESTED.
 
 ---
 

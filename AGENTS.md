@@ -29,7 +29,7 @@ bản riêng cho từng agent — mọi thứ nằm ở đây và trỏ tới `d
 | 5 | `docs/PLAN_CAMERA_LIDAR_AI.md` | Kế hoạch kỹ thuật đầy đủ + số đo audit 2026-11-10. |
 | 6 | `docs/CAMERA_DIAGNOSIS.md` | Bằng chứng camera hỏng ở tầng thiết bị + cách kiểm tra. |
 
-Chỉ mở `README.md` / `PROJECT_STATE_AND_RECOVERY.md` khi cần chi tiết sâu.
+Chỉ mở `README.md` / `docs/PROJECT_STATE_AND_RECOVERY.md` khi cần chi tiết sâu.
 
 ---
 
@@ -74,10 +74,10 @@ Chỉ mở `README.md` / `PROJECT_STATE_AND_RECOVERY.md` khi cần chi tiết s�
 |---|---|---|
 | 0 | `docs/GOAL.md` | gần như không; chỉ khi user đổi mục tiêu |
 | 1 | `docs/CHANGELOG.md`, `docs/STATUS.md`, `docs/CLAIMS.md` | **mỗi lần sửa code** |
-| 2 | `README.md`, `PROTOCOL.md`, `tools/TUNNEL.md`, `docs/PLAN_*.md` | đổi hành vi / protocol / topic / kiến trúc |
-| 2 | `PROJECT_STATE_AND_RECOVERY.md` | đổi an toàn, PID, arbiter, watchdog, TF tree |
+| 2 | `README.md`, `docs/PROTOCOL.md`, `tools/TUNNEL.md`, `docs/PLAN_*.md` | đổi hành vi / protocol / topic / kiến trúc |
+| 2 | `docs/PROJECT_STATE_AND_RECOVERY.md` | đổi an toàn, PID, arbiter, watchdog, TF tree |
 | 3 | `docs/DECISIONS.md` | có quyết định kiến trúc mới |
-| 4 | md chuyên đề: `src/mecanum_robot/TF_AUDIT_*`, `ODOMETRY_CALIBRATION_*`, `WHEEL_NOISE_FIX_*`, `LIDAR_ORIENTATION_*`, `CHECKPOINT_esp32_fix.md`, `firmware/README.md` | chỉ khi làm đúng chủ đề đó |
+| 4 | md chuyên đề: `src/mecanum_robot/TF_AUDIT_*`, `ODOMETRY_CALIBRATION_*`, `WHEEL_NOISE_FIX_*`, `LIDAR_ORIENTATION_*`, `docs/hardware/CHECKPOINT_esp32_fix.md`, `firmware/README.md` | chỉ khi làm đúng chủ đề đó |
 
 ---
 

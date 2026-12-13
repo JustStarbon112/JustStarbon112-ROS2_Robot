@@ -36,7 +36,7 @@ MESH_TOPICS = {
     "/global_costmap/visual_mesh",
     "/local_costmap/visual_mesh",
 }
-# Layer-isolation profiles (A–F in SAS_STATIC_COSTMAP_RVIZ_FIX.md).  The
+# Layer-isolation profiles (A–F in docs/reports/SAS_STATIC_COSTMAP_RVIZ_FIX.md).  The
 # default `nav2` keeps the production view but hides dynamic/camera overlays
 # that can otherwise be mistaken for the static inflation bands.
 LAYER_PROFILE_ENV = "MECANUM_RVIZ_LAYER_PROFILE"

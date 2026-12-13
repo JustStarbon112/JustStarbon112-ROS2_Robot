@@ -2,7 +2,7 @@
 
 > **Lưu trữ, không còn là trạng thái hiện tại.** Nội dung giữ nguyên như ghi chú
 > phối hợp cũ để tra lịch sử; phân chia agent, cấu hình, PID và chẩn đoán trong đây
-> có thể lỗi thời. Nguồn chuẩn hiện tại: `../../PROJECT_STATE_AND_RECOVERY.md`.
+> có thể lỗi thời. Nguồn chuẩn hiện tại: `../PROJECT_STATE_AND_RECOVERY.md`.
 
 Hai agent đang sửa repo `/home/minhquan/DoAn_XeTuHanh_ROS2` cùng lúc. File này
 để hai bên không sửa trùng. **KHÔNG xóa file này cho tới khi hai việc xong.**

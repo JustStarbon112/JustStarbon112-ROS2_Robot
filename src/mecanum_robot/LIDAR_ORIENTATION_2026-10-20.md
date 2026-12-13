@@ -3,7 +3,7 @@
 > Báo cáo định hướng và phép đo lịch sử. Cấu hình được nạp hiện tại nằm ở
 > `config/robot.yaml` và URDF/Xacro; xác minh hai nguồn đó cùng scan vật lý trước
 > khi đổi góc lidar. Tham chiếu trạng thái dự án:
-> [`PROJECT_STATE_AND_RECOVERY.md`](../../PROJECT_STATE_AND_RECOVERY.md).
+> [`docs/PROJECT_STATE_AND_RECOVERY.md`](../../docs/PROJECT_STATE_AND_RECOVERY.md).
 
 ## Final state
 

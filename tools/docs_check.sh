@@ -71,8 +71,8 @@ fi
 echo "== 5. Link tới AGENTS.md ở file gốc =="
 grep -q 'AGENTS\.md' README.md 2>/dev/null \
     && ok "README.md" || bad "README.md thiếu link tới AGENTS.md"
-grep -q 'AGENTS\.md' PROJECT_STATE_AND_RECOVERY.md 2>/dev/null \
-    && ok "PROJECT_STATE_AND_RECOVERY.md" || bad "PROJECT_STATE_AND_RECOVERY.md thiếu link tới AGENTS.md"
+grep -q 'AGENTS\.md' docs/PROJECT_STATE_AND_RECOVERY.md 2>/dev/null \
+    && ok "docs/PROJECT_STATE_AND_RECOVERY.md" || bad "docs/PROJECT_STATE_AND_RECOVERY.md thiếu link tới AGENTS.md"
 
 echo "== 6. Dấu vết merge/xung đột =="
 conflict="$(grep -rnE '^(<<<<<<<|>>>>>>>)' --include='*.md' --include='*.py' --include='*.sh' \

@@ -51,8 +51,8 @@
 > **Ảnh chụp lịch sử ngày 2026-10-19.** Không dùng baud, thiết bị `/dev`, firmware,
 > trạng thái Pi/container hay hướng fix bên dưới làm cấu hình hiện tại. Source hiện
 > đặt `esp32_baud: 921600`, `stm32_baud: 115200`; trạng thái firmware đang nạp phải
-> xác minh qua telemetry. Đối chiếu [`PROJECT_STATE_AND_RECOVERY.md`](PROJECT_STATE_AND_RECOVERY.md)
-> và `config/robot.yaml` trước khi thao tác.
+> xác minh qua telemetry. Đối chiếu [`PROJECT_STATE_AND_RECOVERY.md`](../PROJECT_STATE_AND_RECOVERY.md)
+> và `src/mecanum_robot/config/robot.yaml` trước khi thao tác.
 
 > Cập nhật: 2026-10-19 — Phiên làm việc tạm dừng tại đây để tiếp tục sau.
 
